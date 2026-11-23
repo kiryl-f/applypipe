@@ -8,7 +8,7 @@ export interface QueueService {
 export function createJobRoutes(queueService: QueueService, jobService: JobService): Router {
   const router = Router();
 
-  router.post('/jobs/enqueue', async (req: Request, res: Response) => {
+  router.post('/enqueue', async (req: Request, res: Response) => {
     try {
       const { title, company, url, description } = req.body as Partial<JobInput>;
 
@@ -36,7 +36,7 @@ export function createJobRoutes(queueService: QueueService, jobService: JobServi
     }
   });
 
-  router.get('/jobs', async (req: Request, res: Response) => {
+  router.get('/', async (req: Request, res: Response) => {
     try {
       const jobs = await jobService.getAllJobs();
       return res.json({ count: jobs.length, jobs });
