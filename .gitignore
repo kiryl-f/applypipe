@@ -4,11 +4,14 @@ dist/
 
 .env
 .env.*
+!.env.example
 
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
+
+logs/
 
 .DS_Store
 
