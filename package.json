@@ -6,7 +6,8 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "scrape": "tsx src/scraper.ts",
-    "check": "tsx src/checkDb.ts"
+    "check": "tsx src/checkDb.ts",
+    "dev": "concurrently -n backend,frontend -c blue,green \"npx tsx src/app.ts\" \"cd frontend && npm run dev\""
   },
   "keywords": [],
   "author": "",
@@ -29,6 +30,7 @@
     "@types/express-rate-limit": "^5.1.3",
     "@types/node": "^26.6.6",
     "@types/sqlite3": "^3.1.11",
+    "concurrently": "^9.0.0",
     "ts-node": "^10.9.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
