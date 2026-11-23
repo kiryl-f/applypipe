@@ -9,13 +9,24 @@ import { createJobRoutes } from './routes/jobRoutes';
 import { createQueueService } from './services/queueService';
 import { logger } from './utils/logger';
 
+import { createAuthRoutes } from './routes/authRoutes';
+import { createAuthService } from './services/authService';
+import { createRequireAuth } from './middleware/requireAuth';
+
+const sessionTtlMs = config.sessionTtlMs ?? 7 * 24 * 60 * 60 * 1000;
+
 const app = express();
 
 app.use(helmet());
-app.use(cors());
 
 app.use(express.json({ limit: '10kb' }));
 
+app.use(
+  cors({
+    origin: config.corsOrigin ?? 'http://localhost:5173',
+    credentials: true,
+  })
+);
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 100,
@@ -43,9 +54,12 @@ const db = setupDatabase(config.dbPath);
 
 const queueService = createQueueService(db);
 const jobService = createJobService(db);
-const jobRoutes = createJobRoutes(queueService, jobService, config.secretToken);
 
-app.use('/api', jobRoutes);
+const authService = createAuthService(db, { sessionTtlMs });
+const requireAuth = createRequireAuth(authService);
+
+app.use('/api/auth', createAuthRoutes(authService, { sessionTtlMs }));
+app.use('/api/jobs', requireAuth, createJobRoutes(queueService, jobService));
 
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   logger.error(`Unhandled error: ${err.message}`, { stack: err.stack, url: req.originalUrl });

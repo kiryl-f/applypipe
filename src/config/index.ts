@@ -10,6 +10,8 @@ export interface Config {
     model: string;
     endpoint: string;
   };
+  corsOrigin: string;
+  sessionTtlMs: number;
 }
 
 export const config: Config = {
@@ -21,4 +23,6 @@ export const config: Config = {
     model: process.env.OPENROUTER_MODEL || 'baidu/ernie-5.5-flash-preview',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
   },
+  corsOrigin: 'http://localhost:5173',
+  sessionTtlMs: 7 * 24 * 60 * 60 * 1000
 };
