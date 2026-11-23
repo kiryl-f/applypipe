@@ -1,0 +1,122 @@
+import axios, { type AxiosError } from 'axios';
+
+export interface User {
+  id: number;
+  username: string;
+  expiresAt?: string;
+}
+
+export interface Job {
+  id: number;
+  title: string;
+  company: string | null;
+  url: string;
+  description: string | null;
+  coverLetter: string | null;
+  createdAt: string;
+}
+
+type UnauthorizedHandler = () => void;
+
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+/**
+ * Register a callback invoked whenever the backend responds with 401,
+ * so the app can reset session state cleanly.
+ */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+const client = axios.create({
+  baseURL: '/api',
+  withCredentials: true,
+  headers: { Accept: 'application/json' },
+});
+
+client.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError) => {
+    if (error.response?.status === 401 && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    return Promise.reject(error);
+  },
+);
+
+function extractErrorMessage(error: unknown, fallback: string): string {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data;
+    if (typeof data === 'object' && data !== null && 'error' in data) {
+      const message = (data as { error: unknown }).error;
+      if (typeof message === 'string' && message.trim().length > 0) {
+        return message;
+      }
+    }
+    if (error.message) return error.message;
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
+function normalizeJob(raw: unknown): Job {
+  const record = (raw ?? {}) as Record<string, unknown>;
+  const readString = (value: unknown): string | null =>
+    typeof value === 'string' ? value : null;
+
+  return {
+    id: Number(record.id),
+    title: readString(record.title) ?? '',
+    company: readString(record.company),
+    url: readString(record.url) ?? '',
+    description: readString(record.description),
+    coverLetter: readString(record.cover_letter) ?? readString(record.coverLetter),
+    createdAt: readString(record.created_at) ?? readString(record.createdAt) ?? '',
+  };
+}
+
+export async function fetchCurrentUser(): Promise<User | null> {
+  try {
+    const { data } = await client.get<{ user: User }>('/auth/me');
+    return data.user ?? null;
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 401) {
+      return null;
+    }
+    throw new Error(extractErrorMessage(error, 'Failed to check session'));
+  }
+}
+
+export async function login(username: string, password: string): Promise<User> {
+  try {
+    const { data } = await client.post<{ user: User }>('/auth/login', {
+      username,
+      password,
+    });
+    return data.user;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Login failed'));
+  }
+}
+
+export async function logout(): Promise<void> {
+  try {
+    await client.post('/auth/logout');
+  } catch (error) {
+    // A 401 means the session is already gone — treat as a successful logout.
+    if (axios.isAxiosError(error) && error.response?.status === 401) {
+      return;
+    }
+    throw new Error(extractErrorMessage(error, 'Logout failed'));
+  }
+}
+
+export async function fetchJobs(): Promise<Job[]> {
+  try {
+    const { data } = await client.get<{ jobs?: unknown[] } | unknown[]>('/jobs');
+    const list = Array.isArray(data) ? data : (data.jobs ?? []);
+    return list.map(normalizeJob);
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to load jobs'));
+  }
+}

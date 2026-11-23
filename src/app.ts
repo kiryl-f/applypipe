@@ -2,6 +2,8 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import path from 'node:path';
+import fs from 'node:fs';
 import { config } from './config';
 import { setupDatabase } from './db/database';
 import { createJobService } from './services/jobService';
@@ -60,6 +62,19 @@ const requireAuth = createRequireAuth(authService);
 
 app.use('/api/auth', createAuthRoutes(authService, { sessionTtlMs }));
 app.use('/api/jobs', requireAuth, createJobRoutes(queueService, jobService));
+
+// Serve the built Svelte frontend (if present) so the Express server can host
+// the whole app on a Raspberry Pi. Override the location with FRONTEND_DIST.
+const frontendDist = process.env.FRONTEND_DIST
+  ? path.resolve(process.env.FRONTEND_DIST)
+  : path.resolve(process.cwd(), 'frontend', 'dist');
+
+if (fs.existsSync(path.join(frontendDist, 'index.html'))) {
+  app.use(express.static(frontendDist));
+  app.get(/^\/(?!api(?:\/|$)).*$/, (_req: Request, res: Response) => {
+    res.sendFile(path.join(frontendDist, 'index.html'));
+  });
+}
 
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   logger.error(`Unhandled error: ${err.message}`, { stack: err.stack, url: req.originalUrl });
