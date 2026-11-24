@@ -38,6 +38,15 @@ export function getSessionCookie(req: Request): string | undefined {
   return cookies[SESSION_COOKIE_NAME];
 }
 
+/** The user id set by requireAuth. Missing auth here means the route was mounted without that middleware. */
+export function sessionUserId(req: Request): number {
+  const userId = req.auth?.userId;
+  if (userId == null) {
+    throw new Error('requireAuth did not run before this route');
+  }
+  return userId;
+}
+
 export function createRequireAuth(authService: AuthService) {
   return async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {

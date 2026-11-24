@@ -1,4 +1,7 @@
 import sqlite3 from 'sqlite3';
+import { all, get, run } from '../db/query';
+
+export type JobStatus = 'new' | 'saved' | 'applied' | 'passed';
 
 export interface JobInput {
   title: string;
@@ -6,64 +9,291 @@ export interface JobInput {
   url: string;
   description?: string;
   cover_letter?: string;
+  location?: string;
+  source?: string;
+  external_id?: string;
+  posted_at?: string;
+  status?: JobStatus;
+  user_id?: number | null;
 }
 
 export interface JobRecord extends JobInput {
   id: number;
-  status: string;
   created_at: string;
+}
+
+export interface JobDto {
+  id: number;
+  title: string;
+  company: string | null;
+  url: string;
+  description: string | null;
+  coverLetter: string | null;
+  createdAt: string;
+  location: string | null;
+  source: string | null;
+  externalId: string | null;
+  postedAt: string | null;
+  status: JobStatus;
+}
+
+export interface JobFacets {
+  companies: string[];
+  locations: string[];
+  sources: string[];
+}
+
+export interface JobListFilters {
+  userId: number;
+  query?: string;
+  company?: string;
+  location?: string;
+  source?: string;
+  status?: string;
+  hasLetter?: string;
+  postedWithinDays?: number;
+}
+
+export interface JobListResult {
+  jobs: JobDto[];
+  matched: number;
+  total: number;
+  truncated: boolean;
+}
+
+const LIST_CAP = 400;
+
+const POSTED_WINDOWS: Record<number, string> = {
+  1: '-1 days',
+  7: '-7 days',
+  30: '-30 days',
+  90: '-90 days',
+};
+
+interface JobRow {
+  id: number;
+  title: string;
+  company: string | null;
+  url: string;
+  description: string | null;
+  cover_letter: string | null;
+  created_at: string;
+  location: string | null;
+  source: string | null;
+  external_id: string | null;
+  posted_at: string | null;
+  status: string | null;
+  user_id: number | null;
+}
+
+export function isJobStatus(value: unknown): value is JobStatus {
+  return value === 'new' || value === 'saved' || value === 'applied' || value === 'passed';
+}
+
+function toDto(row: JobRow): JobDto {
+  return {
+    id: row.id,
+    title: row.title,
+    company: row.company,
+    url: row.url,
+    description: row.description,
+    coverLetter: row.cover_letter,
+    createdAt: row.created_at,
+    location: row.location,
+    source: row.source,
+    externalId: row.external_id,
+    postedAt: row.posted_at,
+    status: isJobStatus(row.status) ? row.status : 'new',
+  };
+}
+
+function likeContains(value: string): string {
+  return `%${value.toLowerCase().replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+}
+
+interface WhereClause {
+  sql: string;
+  params: unknown[];
+}
+
+function buildWhere(filters: JobListFilters, options?: { skipCompany?: boolean }): WhereClause {
+  const clauses = ['user_id = ?'];
+  const params: unknown[] = [filters.userId];
+
+  const query = filters.query?.trim().toLowerCase();
+  if (query) {
+    const needle = likeContains(query);
+    clauses.push(
+      `(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(company, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(location, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\')`
+    );
+    params.push(needle, needle, needle, needle);
+  }
+
+  if (!options?.skipCompany && filters.company && filters.company !== 'ALL') {
+    clauses.push('company = ?');
+    params.push(filters.company);
+  }
+
+  if (filters.location && filters.location !== 'ALL') {
+    clauses.push('location = ?');
+    params.push(filters.location);
+  }
+
+  if (filters.source && filters.source !== 'ALL') {
+    clauses.push('source = ?');
+    params.push(filters.source);
+  }
+
+  if (filters.status === 'active') {
+    clauses.push(`status != 'passed'`);
+  } else if (filters.status && filters.status !== 'all' && isJobStatus(filters.status)) {
+    clauses.push('status = ?');
+    params.push(filters.status);
+  }
+
+  if (filters.hasLetter === 'yes') {
+    clauses.push(`cover_letter IS NOT NULL AND TRIM(cover_letter) != ''`);
+  } else if (filters.hasLetter === 'no') {
+    clauses.push(`(cover_letter IS NULL OR TRIM(cover_letter) = '')`);
+  }
+
+  const postedModifier =
+    filters.postedWithinDays !== undefined ? POSTED_WINDOWS[filters.postedWithinDays] : undefined;
+  if (postedModifier) {
+    clauses.push(`datetime(COALESCE(posted_at, created_at)) >= datetime('now', ?)`);
+    params.push(postedModifier);
+  }
+
+  return { sql: clauses.join(' AND '), params };
 }
 
 export interface JobService {
   saveJob(jobData: JobInput): Promise<{ id: number }>;
   getAllJobs(): Promise<JobRecord[]>;
+  listJobs(filters: JobListFilters): Promise<JobListResult>;
+  listFacets(filters: JobListFilters): Promise<JobFacets>;
+  listUrls(): Promise<string[]>;
+  getById(id: number, userId: number): Promise<JobDto | null>;
   findByUrl(url: string): Promise<JobRecord | null>;
-  updateCoverLetter(id: number, coverLetter: string): Promise<boolean>;
+  updateCoverLetter(id: number, userId: number, coverLetter: string): Promise<boolean>;
+  updateStatus(id: number, userId: number, status: JobStatus): Promise<boolean>;
+}
+
+async function distinctValues(
+  db: sqlite3.Database,
+  column: 'company' | 'location' | 'source',
+  where: WhereClause
+): Promise<string[]> {
+  const rows = await all<{ value: string | null }>(
+    db,
+    `SELECT DISTINCT ${column} AS value
+     FROM jobs
+     WHERE ${where.sql} AND ${column} IS NOT NULL AND TRIM(${column}) != ''
+     ORDER BY ${column} COLLATE NOCASE`,
+    where.params
+  );
+  return rows.map((row) => row.value).filter((value): value is string => Boolean(value));
 }
 
 export function createJobService(db: sqlite3.Database): JobService {
   return {
-    saveJob: (jobData: JobInput): Promise<{ id: number }> => {
-      return new Promise((resolve, reject) => {
-        const { title, company, url, description, cover_letter } = jobData;
-        const query = `INSERT INTO jobs (title, company, url, description, cover_letter) VALUES (?, ?, ?, ?, ?)`;
-
-        db.run(query, [title, company || null, url, description || null, cover_letter || null], function (err) {
-          if (err) return reject(err);
-          resolve({ id: this.lastID });
-        });
-      });
+    saveJob: async (jobData: JobInput): Promise<{ id: number }> => {
+      const result = await run(
+        db,
+        `INSERT INTO jobs (
+           title, company, url, description, cover_letter, location, source, external_id, posted_at, status, user_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          jobData.title,
+          jobData.company || null,
+          jobData.url,
+          jobData.description || null,
+          jobData.cover_letter || null,
+          jobData.location || null,
+          jobData.source || 'manual',
+          jobData.external_id || null,
+          jobData.posted_at || null,
+          jobData.status || 'new',
+          jobData.user_id ?? null,
+        ]
+      );
+      return { id: result.lastID };
     },
 
-    getAllJobs: (): Promise<JobRecord[]> => {
-      return new Promise((resolve, reject) => {
-        db.all(`SELECT * FROM jobs ORDER BY created_at DESC`, [], (err, rows) => {
-          if (err) return reject(err);
-          resolve(rows as JobRecord[]);
-        });
-      });
+    getAllJobs: async (): Promise<JobRecord[]> => {
+      return all<JobRecord>(db, `SELECT * FROM jobs ORDER BY created_at DESC`);
     },
 
-    findByUrl: (url: string): Promise<JobRecord | null> => {
-      return new Promise((resolve, reject) => {
-        db.get(`SELECT * FROM jobs WHERE url = ?`, [url], (err, row) => {
-          if (err) return reject(err);
-          resolve((row as JobRecord) ?? null);
-        });
-      });
+    listJobs: async (filters: JobListFilters): Promise<JobListResult> => {
+      const where = buildWhere(filters);
+      const matchedRow = await get<{ count: number }>(
+        db,
+        `SELECT COUNT(*) AS count FROM jobs WHERE ${where.sql}`,
+        where.params
+      );
+      const totalRow = await get<{ count: number }>(
+        db,
+        `SELECT COUNT(*) AS count FROM jobs WHERE user_id = ?`,
+        [filters.userId]
+      );
+      const rows = await all<JobRow>(
+        db,
+        `SELECT * FROM jobs
+         WHERE ${where.sql}
+         ORDER BY datetime(COALESCE(posted_at, created_at)) DESC, id DESC
+         LIMIT ?`,
+        [...where.params, LIST_CAP]
+      );
+      const matched = matchedRow?.count ?? 0;
+      return {
+        jobs: rows.map(toDto),
+        matched,
+        total: totalRow?.count ?? 0,
+        truncated: matched > rows.length,
+      };
     },
 
-    updateCoverLetter: (id: number, coverLetter: string): Promise<boolean> => {
-      return new Promise((resolve, reject) => {
-        db.run(
-          `UPDATE jobs SET cover_letter = ? WHERE id = ?`,
-          [coverLetter, id],
-          function (err) {
-            if (err) return reject(err);
-            resolve(this.changes > 0);
-          }
-        );
-      });
+    listFacets: async (filters: JobListFilters): Promise<JobFacets> => {
+      const where = buildWhere(filters, { skipCompany: true });
+      const [companies, locations, sources] = await Promise.all([
+        distinctValues(db, 'company', where),
+        distinctValues(db, 'location', where),
+        distinctValues(db, 'source', where),
+      ]);
+      return { companies, locations, sources };
+    },
+
+    listUrls: async (): Promise<string[]> => {
+      const rows = await all<{ url: string }>(db, `SELECT url FROM jobs`);
+      return rows.map((row) => row.url);
+    },
+
+    getById: async (id: number, userId: number): Promise<JobDto | null> => {
+      const row = await get<JobRow>(db, `SELECT * FROM jobs WHERE id = ? AND user_id = ?`, [id, userId]);
+      return row ? toDto(row) : null;
+    },
+
+    findByUrl: async (url: string): Promise<JobRecord | null> => {
+      const row = await get<JobRecord>(db, `SELECT * FROM jobs WHERE url = ?`, [url]);
+      return row ?? null;
+    },
+
+    updateCoverLetter: async (id: number, userId: number, coverLetter: string): Promise<boolean> => {
+      const result = await run(
+        db,
+        `UPDATE jobs SET cover_letter = ? WHERE id = ? AND user_id = ?`,
+        [coverLetter, id, userId]
+      );
+      return result.changes > 0;
+    },
+
+    updateStatus: async (id: number, userId: number, status: JobStatus): Promise<boolean> => {
+      const result = await run(db, `UPDATE jobs SET status = ? WHERE id = ? AND user_id = ?`, [
+        status,
+        id,
+        userId,
+      ]);
+      return result.changes > 0;
     },
   };
 }

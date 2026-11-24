@@ -1,0 +1,258 @@
+import sqlite3 from 'sqlite3';
+import { all, get, run } from '../db/query';
+
+export const BOARD_SOURCES = ['greenhouse', 'lever', 'ashby'] as const;
+export type BoardSource = (typeof BOARD_SOURCES)[number];
+
+const TOKEN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+
+export class ProfileValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProfileValidationError';
+  }
+}
+
+export interface BoardRecord {
+  id: number;
+  source: BoardSource;
+  companyName: string;
+  boardToken: string;
+  enabled: boolean;
+}
+
+export interface ProfileRecord {
+  resume: string;
+  keywords: string[];
+  locations: string[];
+  boards: BoardRecord[];
+  configured: boolean;
+}
+
+export interface ProfileInput {
+  resume?: unknown;
+  keywords?: unknown;
+  locations?: unknown;
+  boards?: unknown;
+}
+
+interface ProfileRow {
+  resume: string;
+  keywords: string;
+  locations: string;
+}
+
+interface BoardRow {
+  id: number;
+  source: string;
+  company_name: string;
+  board_token: string;
+  enabled: number;
+}
+
+function parseStringArray(value: string | null | undefined): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function asStringList(value: unknown, label: string, maxItems: number): string[] {
+  let items: string[] = [];
+  if (Array.isArray(value)) {
+    items = value.map((item) => (typeof item === 'string' ? item : ''));
+  } else if (typeof value === 'string') {
+    items = value.split(',');
+  } else {
+    throw new ProfileValidationError(`${label} must be a list`);
+  }
+
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const next = item.trim();
+    if (!next) continue;
+    const key = next.toLowerCase();
+    if (seen.has(key)) continue;
+    if (next.length > 60) {
+      throw new ProfileValidationError(`Each ${label} entry must be 60 characters or fewer`);
+    }
+    seen.add(key);
+    cleaned.push(next);
+  }
+
+  if (cleaned.length > maxItems) {
+    throw new ProfileValidationError(`Use at most ${maxItems} ${label}`);
+  }
+  return cleaned;
+}
+
+function isBoardSource(value: string): value is BoardSource {
+  return (BOARD_SOURCES as readonly string[]).includes(value);
+}
+
+interface ParsedBoard {
+  source: BoardSource;
+  companyName: string;
+  boardToken: string;
+}
+
+function parseBoards(value: unknown): ParsedBoard[] {
+  if (!Array.isArray(value)) {
+    throw new ProfileValidationError('boards must be a list');
+  }
+  if (value.length > 25) {
+    throw new ProfileValidationError('Use at most 25 company boards');
+  }
+
+  const boards: ParsedBoard[] = [];
+  const seen = new Set<string>();
+
+  for (const item of value) {
+    const record = (item ?? {}) as Record<string, unknown>;
+    const companyName = typeof record.companyName === 'string' ? record.companyName.trim() : '';
+    const boardToken = typeof record.boardToken === 'string' ? record.boardToken.trim() : '';
+    const sourceRaw = typeof record.source === 'string' ? record.source.trim().toLowerCase() : '';
+
+    if (!companyName && !boardToken) continue;
+    if (!companyName || !boardToken) {
+      throw new ProfileValidationError('Each company board needs a name and a board token');
+    }
+    if (!isBoardSource(sourceRaw)) {
+      throw new ProfileValidationError('Board source must be greenhouse, lever, or ashby');
+    }
+    if (companyName.length > 80) {
+      throw new ProfileValidationError('Company names must be 80 characters or fewer');
+    }
+    if (!TOKEN_PATTERN.test(boardToken)) {
+      throw new ProfileValidationError(
+        `Board token "${boardToken}" should be the slug from the careers URL, without spaces or slashes`
+      );
+    }
+
+    const key = `${sourceRaw}:${boardToken.toLowerCase()}`;
+    if (seen.has(key)) {
+      throw new ProfileValidationError(`Duplicate board: ${sourceRaw}/${boardToken}`);
+    }
+    seen.add(key);
+    boards.push({ source: sourceRaw, companyName, boardToken });
+  }
+
+  return boards;
+}
+
+function toBoard(row: BoardRow): BoardRecord {
+  const source: BoardSource = isBoardSource(row.source) ? row.source : 'greenhouse';
+  return {
+    id: row.id,
+    source,
+    companyName: row.company_name,
+    boardToken: row.board_token,
+    enabled: row.enabled !== 0,
+  };
+}
+
+async function loadBoards(db: sqlite3.Database, userId: number): Promise<BoardRecord[]> {
+  const rows = await all<BoardRow>(
+    db,
+    `SELECT id, source, company_name, board_token, enabled
+     FROM boards
+     WHERE user_id = ?
+     ORDER BY company_name COLLATE NOCASE, id`,
+    [userId]
+  );
+  return rows.map(toBoard);
+}
+
+export interface ProfileService {
+  getProfile(userId: number): Promise<ProfileRecord>;
+  saveProfile(userId: number, input: ProfileInput): Promise<ProfileRecord>;
+}
+
+export function createProfileService(db: sqlite3.Database): ProfileService {
+  return {
+    getProfile: async (userId: number): Promise<ProfileRecord> => {
+      const row = await get<ProfileRow>(
+        db,
+        `SELECT resume, keywords, locations FROM profiles WHERE user_id = ?`,
+        [userId]
+      );
+      const boards = await loadBoards(db, userId);
+      if (!row) {
+        return { resume: '', keywords: [], locations: [], boards, configured: false };
+      }
+      return {
+        resume: row.resume ?? '',
+        keywords: parseStringArray(row.keywords),
+        locations: parseStringArray(row.locations),
+        boards,
+        configured: true,
+      };
+    },
+
+    saveProfile: async (userId: number, input: ProfileInput): Promise<ProfileRecord> => {
+      const current = await get<ProfileRow>(
+        db,
+        `SELECT resume, keywords, locations FROM profiles WHERE user_id = ?`,
+        [userId]
+      );
+
+      let resume = current?.resume ?? '';
+      if (input.resume !== undefined) {
+        if (typeof input.resume !== 'string') {
+          throw new ProfileValidationError('resume must be text');
+        }
+        resume = input.resume.trim();
+        if (resume.length > 50_000) {
+          throw new ProfileValidationError('Resume must be 50,000 characters or fewer');
+        }
+      }
+
+      const keywords =
+        input.keywords !== undefined ? asStringList(input.keywords, 'keywords', 20) : parseStringArray(current?.keywords);
+      const locations =
+        input.locations !== undefined
+          ? asStringList(input.locations, 'locations', 8)
+          : parseStringArray(current?.locations);
+      const boards = input.boards !== undefined ? parseBoards(input.boards) : null;
+
+      await run(db, 'BEGIN');
+      try {
+        await run(
+          db,
+          `INSERT INTO profiles (user_id, resume, keywords, locations, updated_at)
+           VALUES (?, ?, ?, ?, datetime('now'))
+           ON CONFLICT(user_id) DO UPDATE SET
+             resume = excluded.resume,
+             keywords = excluded.keywords,
+             locations = excluded.locations,
+             updated_at = datetime('now')`,
+          [userId, resume, JSON.stringify(keywords), JSON.stringify(locations)]
+        );
+
+        if (boards) {
+          await run(db, `DELETE FROM boards WHERE user_id = ?`, [userId]);
+          for (const board of boards) {
+            await run(
+              db,
+              `INSERT INTO boards (user_id, source, company_name, board_token, enabled)
+               VALUES (?, ?, ?, ?, 1)`,
+              [userId, board.source, board.companyName, board.boardToken]
+            );
+          }
+        }
+
+        await run(db, 'COMMIT');
+      } catch (err) {
+        await run(db, 'ROLLBACK').catch(() => undefined);
+        throw err;
+      }
+
+      return createProfileService(db).getProfile(userId);
+    },
+  };
+}

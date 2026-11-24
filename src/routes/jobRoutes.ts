@@ -1,90 +1,286 @@
 import { Router, Request, Response } from 'express';
-import { JobInput, JobService } from '../services/jobService';
+import { sessionUserId } from '../middleware/requireAuth';
+import { isJobStatus, JobDto, JobInput, JobListFilters, JobService, JobStatus } from '../services/jobService';
+import { ProfileService } from '../services/profileService';
 import { QueueService } from '../services/queueService';
 
-export function createJobRoutes(queueService: QueueService, jobService: JobService): Router {
+const TITLE_MAX = 200;
+const URL_MAX = 2000;
+const TEXT_MAX = 50_000;
+
+function routeParam(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return value[0] ?? '';
+  return value ?? '';
+}
+
+function routeId(value: string | string[] | undefined): number {
+  const id = Number(routeParam(value));
+  return Number.isInteger(id) ? id : Number.NaN;
+}
+
+function queryString(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed || undefined;
+  }
+  if (Array.isArray(value) && typeof value[0] === 'string') {
+    const trimmed = value[0].trim();
+    return trimmed || undefined;
+  }
+  return undefined;
+}
+
+function postedWithinDays(value: unknown): number | undefined {
+  const raw = queryString(value);
+  if (!raw) return undefined;
+  const days = Number(raw);
+  if (days === 1 || days === 7 || days === 30 || days === 90) return days;
+  return undefined;
+}
+
+function filtersFromQuery(userId: number, query: Request['query']): JobListFilters {
+  return {
+    userId,
+    query: queryString(query.q),
+    company: queryString(query.company),
+    location: queryString(query.location),
+    source: queryString(query.source),
+    status: queryString(query.status),
+    hasLetter: queryString(query.hasLetter),
+    postedWithinDays: postedWithinDays(query.postedWithinDays),
+  };
+}
+
+function isUniqueConstraint(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String(err.code) : '';
+  return code === 'SQLITE_CONSTRAINT';
+}
+
+async function saveManualJob(
+  req: Request,
+  res: Response,
+  jobService: JobService,
+  queueService: QueueService
+): Promise<void> {
+  const userId = sessionUserId(req);
+
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const url = typeof body.url === 'string' ? body.url.trim() : '';
+  const company = typeof body.company === 'string' ? body.company.trim() : '';
+  const description = typeof body.description === 'string' ? body.description.trim() : '';
+  const location = typeof body.location === 'string' ? body.location.trim() : '';
+
+  if (!title || !url) {
+    res.status(400).json({ error: 'Both "title" and "url" are required.' });
+    return;
+  }
+  if (title.length > TITLE_MAX) {
+    res.status(400).json({ error: `Title must be ${TITLE_MAX} characters or fewer.` });
+    return;
+  }
+  if (url.length > URL_MAX || !/^https?:\/\//i.test(url)) {
+    res.status(400).json({ error: 'Enter a full http(s) URL.' });
+    return;
+  }
+  if (description.length > TEXT_MAX || location.length > 120 || company.length > 80) {
+    res.status(400).json({ error: 'One of the fields is too long.' });
+    return;
+  }
+
+  const existing = await jobService.findByUrl(url);
+  if (existing) {
+    res.status(409).json({ error: 'A job with this URL is already in your list.' });
+    return;
+  }
+  if (await queueService.hasActiveUrl(url, userId)) {
+    res.status(409).json({ error: 'This URL is already waiting in the queue.' });
+    return;
+  }
+
+  const input: JobInput = {
+    title,
+    company: company || 'Unknown',
+    url,
+    description,
+    location: location || undefined,
+    source: 'manual',
+    status: 'new',
+    user_id: userId,
+  };
+
+  try {
+    const { id } = await jobService.saveJob(input);
+    const job = await jobService.getById(id, userId);
+    res.status(201).json({ job });
+  } catch (err) {
+    if (isUniqueConstraint(err)) {
+      res.status(409).json({ error: 'A job with this URL is already in your list.' });
+      return;
+    }
+    console.error(`Failed to save job (userId=${userId}):`, err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+export function createJobRoutes(
+  queueService: QueueService,
+  jobService: JobService,
+  profileService: ProfileService
+): Router {
   const router = Router();
 
-  router.post('/enqueue', async (req: Request, res: Response) => {
-    try {
-      const { title, company, url, description } = req.body as Partial<JobInput>;
+  router.post('/enqueue', (req, res, next) => {
+    saveManualJob(req, res, jobService, queueService).catch(next);
+  });
 
-      const trimmedTitle = title?.trim() ?? '';
-      const trimmedUrl = url?.trim() ?? '';
-      if (!trimmedTitle || !trimmedUrl) {
-        return res.status(400).json({
-          error: 'Both "title" and "url" are required.',
-        });
-      }
-
-      const existing = await jobService.findByUrl(trimmedUrl);
-      if (existing) {
-        return res.status(409).json({
-          error: 'A job with this URL is already in your list.',
-        });
-      }
-
-      const alreadyQueued = await queueService.hasActiveUrl(trimmedUrl);
-      if (alreadyQueued) {
-        return res.status(409).json({
-          error: 'This URL is already waiting in the queue.',
-        });
-      }
-
-      const { queueId } = await queueService.enqueue({
-        title: trimmedTitle,
-        company: company?.trim() || 'Unknown',
-        url: trimmedUrl,
-        description: description?.trim() || '',
-      });
-
-      return res.status(202).json({
-        queued: true,
-        queueId,
-        message: 'Job accepted into queue for asynchronous cover letter generation.',
-      });
-    } catch (err) {
-      console.error(`Failed to enqueue job (userId=${req.auth?.userId}):`, err);
-      return res.status(500).json({ error: 'Internal server error' });
-    }
+  router.post('/', (req, res, next) => {
+    saveManualJob(req, res, jobService, queueService).catch(next);
   });
 
   router.get('/', async (req: Request, res: Response) => {
+    const userId = sessionUserId(req);
+
     try {
-      const jobs = await jobService.getAllJobs();
-      return res.json({ count: jobs.length, jobs });
+      const filters = filtersFromQuery(userId, req.query);
+      const [list, facets] = await Promise.all([
+        jobService.listJobs(filters),
+        jobService.listFacets(filters),
+      ]);
+      res.json({
+        count: list.jobs.length,
+        matched: list.matched,
+        total: list.total,
+        truncated: list.truncated,
+        jobs: list.jobs,
+        facets,
+      });
     } catch (err) {
-      console.error(`Failed to fetch jobs (userId=${req.auth?.userId}):`, err);
-      return res.status(500).json({ error: 'Internal server error' });
+      console.error(`Failed to fetch jobs (userId=${userId}):`, err);
+      res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  router.get('/queue', async (_req, res) => {
+  router.get('/queue', async (req, res) => {
+    const userId = sessionUserId(req);
     try {
-      const summary = await queueService.getQueueSummary();
+      const summary = await queueService.getQueueSummary(userId);
       res.json(summary);
     } catch (err) {
       res.status(500).json({ error: 'Failed to fetch queue status' });
     }
   });
 
-  router.patch('/:id', async (req, res) => {
-    const id = Number(req.params.id);
-    const { coverLetter } = req.body ?? {};
-
+  router.get('/:id', async (req, res) => {
+    const userId = sessionUserId(req);
+    const id = routeId(req.params.id);
     if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'Invalid job ID' });
+      res.status(400).json({ error: 'Invalid job ID' });
+      return;
     }
-    if (typeof coverLetter !== 'string') {
-      return res.status(400).json({ error: 'coverLetter must be a string' });
+    try {
+      const job = await jobService.getById(id, userId);
+      if (!job) {
+        res.status(404).json({ error: 'Job not found' });
+        return;
+      }
+      res.json({ job });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to fetch job' });
+    }
+  });
+
+  router.post('/:id/cover-letter', async (req, res) => {
+    const userId = sessionUserId(req);
+    const id = routeId(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid job ID' });
+      return;
     }
 
     try {
-      const updated = await jobService.updateCoverLetter(id, coverLetter);
-      if (!updated) return res.status(404).json({ error: 'Job not found' });
-      res.json({ ok: true, id, coverLetter });
+      const job = await jobService.getById(id, userId);
+      if (!job) {
+        res.status(404).json({ error: 'Job not found' });
+        return;
+      }
+      const profile = await profileService.getProfile(userId);
+      if (!profile.resume.trim()) {
+        res.status(400).json({
+          error: 'Add a resume in search settings before writing a cover letter.',
+        });
+        return;
+      }
+      if (await queueService.hasPendingTask(userId, 'cover_letter', id)) {
+        res.status(409).json({ error: 'A cover letter is already being written for this role.' });
+        return;
+      }
+
+      const { queueId } = await queueService.enqueue(
+        { type: 'cover_letter', userId, jobId: id },
+        userId
+      );
+      res.status(202).json({
+        queued: true,
+        queueId,
+        message: 'Cover letter queued.',
+      });
     } catch (err) {
-      res.status(500).json({ error: 'Failed to update cover letter' });
+      console.error(`Failed to queue cover letter (userId=${userId}, jobId=${id}):`, err);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  router.patch('/:id', async (req, res) => {
+    const userId = sessionUserId(req);
+    const id = routeId(req.params.id);
+    const body = (req.body ?? {}) as { coverLetter?: unknown; status?: unknown };
+
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid job ID' });
+      return;
+    }
+    if (body.coverLetter !== undefined && typeof body.coverLetter !== 'string') {
+      res.status(400).json({ error: 'coverLetter must be a string' });
+      return;
+    }
+    if (body.coverLetter !== undefined && body.coverLetter.length > TEXT_MAX) {
+      res.status(400).json({ error: 'Cover letter is too long.' });
+      return;
+    }
+    if (body.status !== undefined && !isJobStatus(body.status)) {
+      res.status(400).json({ error: 'status must be new, saved, applied, or passed' });
+      return;
+    }
+    if (body.coverLetter === undefined && body.status === undefined) {
+      res.status(400).json({ error: 'Nothing to update' });
+      return;
+    }
+
+    try {
+      if (typeof body.coverLetter === 'string') {
+        const updated = await jobService.updateCoverLetter(id, userId, body.coverLetter);
+        if (!updated) {
+          res.status(404).json({ error: 'Job not found' });
+          return;
+        }
+      }
+      if (isJobStatus(body.status)) {
+        const updated = await jobService.updateStatus(id, userId, body.status as JobStatus);
+        if (!updated) {
+          res.status(404).json({ error: 'Job not found' });
+          return;
+        }
+      }
+      const job: JobDto | null = await jobService.getById(id, userId);
+      if (!job) {
+        res.status(404).json({ error: 'Job not found' });
+        return;
+      }
+      res.json({ ok: true, id, coverLetter: job.coverLetter, status: job.status, job });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to update job' });
     }
   });
 

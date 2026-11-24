@@ -9,6 +9,9 @@ import { setupDatabase } from './db/database';
 import { createJobService } from './services/jobService';
 import { createJobRoutes } from './routes/jobRoutes';
 import { createQueueService } from './services/queueService';
+import { createProfileService } from './services/profileService';
+import { createProfileRoutes } from './routes/profileRoutes';
+import { createSearchRoutes } from './routes/searchRoutes';
 import { logger } from './utils/logger';
 
 import { createAuthRoutes } from './routes/authRoutes';
@@ -21,7 +24,7 @@ const app = express();
 
 app.use(helmet());
 
-app.use(express.json({ limit: '10kb' }));
+app.use(express.json({ limit: '256kb' }));
 
 app.use(
   cors({
@@ -29,14 +32,28 @@ app.use(
     credentials: true,
   })
 );
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 100,
+const windowMs = 15 * 60 * 1000;
+const rateLimitMessage = {
+  error: 'Too many requests from this IP, please try again after 15 minutes.',
+};
+// The job list polls the queue every few seconds, so reads need a much higher ceiling than writes.
+const writeLimiter = rateLimit({
+  windowMs,
+  max: 200,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many requests from this IP, please try again after 15 minutes.' },
+  message: rateLimitMessage,
+  skip: (req) => req.method === 'GET' || req.method === 'HEAD',
 });
-app.use('/api/', limiter);
+const readLimiter = rateLimit({
+  windowMs,
+  max: 2000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: rateLimitMessage,
+});
+app.use('/api/', writeLimiter);
+app.use('/api/', readLimiter);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
   const start = Date.now();
@@ -56,12 +73,15 @@ const db = setupDatabase(config.dbPath);
 
 const queueService = createQueueService(db);
 const jobService = createJobService(db);
+const profileService = createProfileService(db);
 
 const authService = createAuthService(db, { sessionTtlMs });
 const requireAuth = createRequireAuth(authService);
 
 app.use('/api/auth', createAuthRoutes(authService, { sessionTtlMs }));
-app.use('/api/jobs', requireAuth, createJobRoutes(queueService, jobService));
+app.use('/api/jobs', requireAuth, createJobRoutes(queueService, jobService, profileService));
+app.use('/api/profile', requireAuth, createProfileRoutes(profileService));
+app.use('/api/search', requireAuth, createSearchRoutes(queueService));
 
 // Serve the built Svelte frontend (if present) so the Express server can host
 // the whole app on a Raspberry Pi. Override the location with FRONTEND_DIST.

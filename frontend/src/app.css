@@ -1,16 +1,16 @@
 :root {
   color-scheme: light;
 
-  --paper: #faf9f6;
+  --paper: #f7f6f3;
   --surface: #ffffff;
-  --surface-sunken: #f6f6f4;
+  --surface-sunken: #f3f1ec;
 
-  --border: #e4e4e7;
-  --border-strong: #d4d4d8;
+  --border: #e6e4df;
+  --border-strong: #d4d1cb;
 
-  --ink: #18181b;
-  --ink-muted: #52525b;
-  --ink-faint: #71717a;
+  --ink: #1c1917;
+  --ink-muted: #57534e;
+  --ink-faint: #6f6a63;
 
   --accent: #3d5a80;
   --accent-hover: #2f4560;
@@ -20,7 +20,7 @@
   --danger-soft: #fef3f2;
   --danger-border: #fecdca;
 
-  --radius: 8px;
+  --radius: 10px;
 
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto,
     Helvetica, Arial, sans-serif;
@@ -42,7 +42,7 @@ body {
   background: var(--paper);
   color: var(--ink);
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -50,6 +50,10 @@ body {
 
 #app {
   min-height: 100vh;
+}
+
+::selection {
+  background: var(--accent-soft);
 }
 
 /* Shared button primitives */

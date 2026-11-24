@@ -6,6 +6,8 @@ export interface User {
   expiresAt?: string;
 }
 
+export type JobStatus = 'new' | 'saved' | 'applied' | 'passed';
+
 export interface Job {
   id: number;
   title: string;
@@ -14,6 +16,36 @@ export interface Job {
   description: string | null;
   coverLetter: string | null;
   createdAt: string;
+  location: string | null;
+  source: string | null;
+  externalId: string | null;
+  postedAt: string | null;
+  status: JobStatus;
+}
+
+export interface JobFacets {
+  companies: string[];
+  locations: string[];
+  sources: string[];
+}
+
+export interface JobList {
+  jobs: Job[];
+  count: number;
+  matched: number;
+  total: number;
+  truncated: boolean;
+  facets: JobFacets;
+}
+
+export interface JobQuery {
+  q?: string;
+  company?: string;
+  location?: string;
+  source?: string;
+  status?: string;
+  hasLetter?: string;
+  postedWithinDays?: number;
 }
 
 export interface JobEnqueueInput {
@@ -21,6 +53,44 @@ export interface JobEnqueueInput {
   url: string;
   company?: string;
   description?: string;
+  location?: string;
+}
+
+export type BoardSource = 'greenhouse' | 'lever' | 'ashby';
+
+export interface BoardInput {
+  source: BoardSource;
+  companyName: string;
+  boardToken: string;
+}
+
+export interface Profile {
+  resume: string;
+  keywords: string[];
+  locations: string[];
+  boards: BoardInput[];
+  configured: boolean;
+}
+
+export interface SourceSummary {
+  source: string;
+  fetched: number;
+  saved: number;
+  skipped: number;
+  errors: number;
+}
+
+export interface SearchRun {
+  summaries: SourceSummary[];
+  notes: string[];
+  createdAt: string;
+}
+
+export interface QueueTask {
+  id: number;
+  type: string;
+  jobId: number | null;
+  status: string;
 }
 
 export interface QueueError {
@@ -35,6 +105,8 @@ export interface QueueSummary {
   processing: number;
   failed: number;
   recentErrors: QueueError[];
+  tasks: QueueTask[];
+  lastSearch: SearchRun | null;
 }
 
 type UnauthorizedHandler = () => void;
@@ -80,10 +152,17 @@ function extractErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function readString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+function normalizeStatus(value: unknown): JobStatus {
+  if (value === 'saved' || value === 'applied' || value === 'passed' || value === 'new') return value;
+  return 'new';
+}
+
 function normalizeJob(raw: unknown): Job {
   const record = (raw ?? {}) as Record<string, unknown>;
-  const readString = (value: unknown): string | null =>
-    typeof value === 'string' ? value : null;
 
   return {
     id: Number(record.id),
@@ -93,6 +172,22 @@ function normalizeJob(raw: unknown): Job {
     description: readString(record.description),
     coverLetter: readString(record.cover_letter) ?? readString(record.coverLetter),
     createdAt: readString(record.created_at) ?? readString(record.createdAt) ?? '',
+    location: readString(record.location),
+    source: readString(record.source),
+    externalId: readString(record.external_id) ?? readString(record.externalId),
+    postedAt: readString(record.posted_at) ?? readString(record.postedAt),
+    status: normalizeStatus(record.status),
+  };
+}
+
+function normalizeFacets(raw: unknown): JobFacets {
+  const record = (raw ?? {}) as Record<string, unknown>;
+  const list = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  return {
+    companies: list(record.companies),
+    locations: list(record.locations),
+    sources: list(record.sources),
   };
 }
 
@@ -132,37 +227,79 @@ export async function logout(): Promise<void> {
   }
 }
 
-export async function fetchJobs(): Promise<Job[]> {
+export async function fetchJobs(query: JobQuery = {}): Promise<JobList> {
   try {
-    const { data } = await client.get<{ jobs?: unknown[] } | unknown[]>('/jobs');
-    const list = Array.isArray(data) ? data : (data.jobs ?? []);
-    return list.map(normalizeJob);
+    const { data } = await client.get<Record<string, unknown>>('/jobs', {
+      params: query,
+    });
+    const list = Array.isArray(data.jobs) ? data.jobs : [];
+    return {
+      jobs: list.map(normalizeJob),
+      count: readCount(data.count),
+      matched: readCount(data.matched ?? data.count),
+      total: readCount(data.total ?? data.count),
+      truncated: data.truncated === true,
+      facets: normalizeFacets(data.facets),
+    };
   } catch (error) {
     throw new Error(extractErrorMessage(error, 'Failed to load jobs'));
   }
 }
 
-export async function enqueueJob(input: JobEnqueueInput): Promise<number> {
+export async function createJob(input: JobEnqueueInput): Promise<Job> {
   try {
-    const { data } = await client.post<{ queueId?: unknown }>('/jobs/enqueue', {
+    const { data } = await client.post<{ job?: unknown }>('/jobs', {
       title: input.title.trim(),
       url: input.url.trim(),
       company: input.company?.trim() || undefined,
       description: input.description?.trim() || undefined,
+      location: input.location?.trim() || undefined,
     });
-    const queueId = Number(data.queueId);
-    if (!Number.isInteger(queueId)) {
-      throw new Error('Queue did not return an id');
-    }
-    return queueId;
+    return normalizeJob(data.job);
   } catch (error) {
-    throw new Error(extractErrorMessage(error, 'Failed to queue job'));
+    throw new Error(extractErrorMessage(error, 'Failed to save job'));
   }
 }
 
 function readCount(value: unknown): number {
   const count = Number(value);
   return Number.isFinite(count) ? count : 0;
+}
+
+function normalizeTasks(raw: unknown): QueueTask[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => {
+    const row = (item ?? {}) as Record<string, unknown>;
+    const jobId = Number(row.jobId);
+    return {
+      id: readCount(row.id),
+      type: typeof row.type === 'string' ? row.type : 'legacy',
+      jobId: Number.isInteger(jobId) ? jobId : null,
+      status: typeof row.status === 'string' ? row.status : '',
+    };
+  });
+}
+
+function normalizeSearchRun(raw: unknown): SearchRun | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const summaries = Array.isArray(record.summaries) ? record.summaries : [];
+  return {
+    summaries: summaries.map((item) => {
+      const row = (item ?? {}) as Record<string, unknown>;
+      return {
+        source: typeof row.source === 'string' ? row.source : 'unknown',
+        fetched: readCount(row.fetched),
+        saved: readCount(row.saved),
+        skipped: readCount(row.skipped),
+        errors: readCount(row.errors),
+      };
+    }),
+    notes: Array.isArray(record.notes)
+      ? record.notes.filter((note): note is string => typeof note === 'string')
+      : [],
+    createdAt: readString(record.createdAt) ?? '',
+  };
 }
 
 function normalizeQueueSummary(raw: unknown): QueueSummary {
@@ -192,6 +329,32 @@ function normalizeQueueSummary(raw: unknown): QueueSummary {
               : '',
       };
     }),
+    tasks: normalizeTasks(record.tasks),
+    lastSearch: normalizeSearchRun(record.lastSearch),
+  };
+}
+
+function normalizeProfile(raw: unknown): Profile {
+  const record = (raw ?? {}) as Record<string, unknown>;
+  const boards = Array.isArray(record.boards) ? record.boards : [];
+  return {
+    resume: readString(record.resume) ?? '',
+    keywords: Array.isArray(record.keywords)
+      ? record.keywords.filter((item): item is string => typeof item === 'string')
+      : [],
+    locations: Array.isArray(record.locations)
+      ? record.locations.filter((item): item is string => typeof item === 'string')
+      : [],
+    boards: boards.map((item) => {
+      const row = (item ?? {}) as Record<string, unknown>;
+      const source = row.source === 'lever' || row.source === 'ashby' ? row.source : 'greenhouse';
+      return {
+        source,
+        companyName: readString(row.companyName) ?? '',
+        boardToken: readString(row.boardToken) ?? '',
+      };
+    }),
+    configured: record.configured === true,
   };
 }
 
@@ -206,11 +369,56 @@ export async function fetchQueueSummary(): Promise<QueueSummary> {
 
 export async function updateCoverLetter(id: number, coverLetter: string): Promise<string> {
   try {
-    const { data } = await client.patch<{ coverLetter?: unknown }>(`/jobs/${id}`, {
+    const { data } = await client.patch<{ coverLetter?: unknown; job?: unknown }>(`/jobs/${id}`, {
       coverLetter,
     });
-    return typeof data.coverLetter === 'string' ? data.coverLetter : coverLetter;
+    if (typeof data.coverLetter === 'string') return data.coverLetter;
+    const job = data.job ? normalizeJob(data.job) : null;
+    return job?.coverLetter ?? coverLetter;
   } catch (error) {
     throw new Error(extractErrorMessage(error, 'Failed to save cover letter'));
+  }
+}
+
+export async function updateJobStatus(id: number, status: JobStatus): Promise<Job> {
+  try {
+    const { data } = await client.patch<{ job?: unknown }>(`/jobs/${id}`, { status });
+    return normalizeJob(data.job ?? { id, status });
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to update status'));
+  }
+}
+
+export async function requestCoverLetter(id: number): Promise<void> {
+  try {
+    await client.post(`/jobs/${id}/cover-letter`);
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to write cover letter'));
+  }
+}
+
+export async function fetchProfile(): Promise<Profile> {
+  try {
+    const { data } = await client.get<{ profile?: unknown }>('/profile');
+    return normalizeProfile(data.profile);
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to load search settings'));
+  }
+}
+
+export async function saveProfile(profile: Omit<Profile, 'configured'>): Promise<Profile> {
+  try {
+    const { data } = await client.put<{ profile?: unknown }>('/profile', profile);
+    return normalizeProfile(data.profile);
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to save search settings'));
+  }
+}
+
+export async function runSearch(): Promise<void> {
+  try {
+    await client.post('/search/run');
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to start search'));
   }
 }

@@ -7,7 +7,8 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "scrape": "tsx src/scraper.ts",
     "check": "tsx src/checkDb.ts",
-    "dev": "concurrently -n backend,frontend -c blue,green \"npx tsx src/app.ts\" \"cd frontend && npm run dev\""
+    "dev": "concurrently -n backend,worker,mcp,frontend -c blue,yellow,magenta,green \"npx tsx src/app.ts\" \"npx tsx src/pollWorker.ts\" \"npx tsx src/mcpServer.ts\" \"cd frontend && npm run dev\"",
+    "mcp": "tsx src/mcpServer.ts"
   },
   "keywords": [],
   "author": "",

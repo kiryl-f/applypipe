@@ -3,6 +3,7 @@ export interface ScrapedJob {
   company?: string;
   url: string;
   description?: string;
+  location?: string;
   externalId?: string;
   postedAt?: string;
 }

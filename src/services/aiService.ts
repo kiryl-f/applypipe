@@ -18,7 +18,7 @@ export function createAIService(
           messages: [
             {
               role: 'system',
-              content: 'You are a professional career coach and copywriter. Write a concise, compelling, and natural-sounding cover letter matching the candidate\'s resume to the job description provided.',
+              content: 'You are a professional career coach and copywriter. Write a concise, compelling, and natural-sounding cover letter matching the candidate\'s resume to the job description provided. Use plain text only, with no markdown, headings, or bullet syntax.',
             },
             {
               role: 'user',
