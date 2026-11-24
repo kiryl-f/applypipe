@@ -17,6 +17,7 @@ export interface JobRecord extends JobInput {
 export interface JobService {
   saveJob(jobData: JobInput): Promise<{ id: number }>;
   getAllJobs(): Promise<JobRecord[]>;
+  updateCoverLetter(id: number, coverLetter: string): Promise<boolean>;
 }
 
 export function createJobService(db: sqlite3.Database): JobService {
@@ -39,6 +40,19 @@ export function createJobService(db: sqlite3.Database): JobService {
           if (err) return reject(err);
           resolve(rows as JobRecord[]);
         });
+      });
+    },
+
+    updateCoverLetter: (id: number, coverLetter: string): Promise<boolean> => {
+      return new Promise((resolve, reject) => {
+        db.run(
+          `UPDATE jobs SET cover_letter = ? WHERE id = ?`,
+          [coverLetter, id],
+          function (err) {
+            if (err) return reject(err);
+            resolve(this.changes > 0);
+          }
+        );
       });
     },
   };

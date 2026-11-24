@@ -8,11 +8,19 @@ export interface QueueItem {
   attempts: number;
 }
 
+export interface QueueSummary {
+  pending: number;
+  processing: number;
+  failed: number;
+  recentErrors: Array<{ id: number; error_message: string; created_at: string }>;
+}
+
 export interface QueueService {
   enqueue(jobData: any): Promise<{ queueId: number }>;
   leaseNextJob(workerId: string): Promise<QueueItem | null>;
   completeJob(queueId: number): Promise<void>;
   failJob(queueId: number, errorMessage: string, maxAttempts?: number): Promise<void>;
+  getQueueSummary(): Promise<QueueSummary>;
 }
 
 export function createQueueService(db: sqlite3.Database): QueueService {
@@ -113,6 +121,42 @@ export function createQueueService(db: sqlite3.Database): QueueService {
             resolve();
           });
         });
+      });
+    },
+
+    getQueueSummary: (): Promise<QueueSummary> => {
+      return new Promise((resolve, reject) => {
+        db.all(
+          `SELECT status, COUNT(*) as count FROM job_queue GROUP BY status`,
+          [],
+          (err: Error | null, rows: Array<{ status: string; count: number }> = []) => {
+            if (err) return reject(err);
+
+            const counts: Record<string, number> = {};
+            for (const r of rows) counts[r.status] = r.count;
+
+            db.all(
+              `SELECT id, error_message, created_at
+               FROM job_queue
+               WHERE status IN ('FAILED', 'DEAD_LETTER') AND error_message IS NOT NULL
+               ORDER BY id DESC LIMIT 5`,
+              [],
+              (
+                err2: Error | null,
+                errRows: Array<{ id: number; error_message: string; created_at: string }> = []
+              ) => {
+                if (err2) return reject(err2);
+
+                resolve({
+                  pending: counts['PENDING'] ?? 0,
+                  processing: counts['PROCESSING'] ?? 0,
+                  failed: (counts['FAILED'] ?? 0) + (counts['DEAD_LETTER'] ?? 0),
+                  recentErrors: errRows,
+                });
+              }
+            );
+          }
+        );
       });
     },
   };
