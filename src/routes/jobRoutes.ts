@@ -59,6 +59,15 @@ export function createJobRoutes(queueService: QueueService, jobService: JobServi
     }
   });
 
+  router.get('/queue', async (_req, res) => {
+    try {
+      const summary = await queueService.getQueueSummary();
+      res.json(summary);
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to fetch queue status' });
+    }
+  });
+
   router.patch('/:id', async (req, res) => {
     const id = Number(req.params.id);
     const { coverLetter } = req.body ?? {};
@@ -76,15 +85,6 @@ export function createJobRoutes(queueService: QueueService, jobService: JobServi
       res.json({ ok: true, id, coverLetter });
     } catch (err) {
       res.status(500).json({ error: 'Failed to update cover letter' });
-    }
-  });
-
-  router.get('/queue', async (_req, res) => {
-    try {
-      const summary = await queueService.getQueueSummary();
-      res.json(summary);
-    } catch (err) {
-      res.status(500).json({ error: 'Failed to fetch queue status' });
     }
   });
 
