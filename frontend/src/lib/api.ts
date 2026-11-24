@@ -16,6 +16,26 @@ export interface Job {
   createdAt: string;
 }
 
+export interface JobEnqueueInput {
+  title: string;
+  url: string;
+  company?: string;
+  description?: string;
+}
+
+export interface QueueError {
+  id: number;
+  errorMessage: string;
+  createdAt: string;
+}
+
+export interface QueueSummary {
+  pending: number;
+  processing: number;
+  failed: number;
+  recentErrors: QueueError[];
+}
+
 type UnauthorizedHandler = () => void;
 
 let unauthorizedHandler: UnauthorizedHandler | null = null;
@@ -118,5 +138,77 @@ export async function fetchJobs(): Promise<Job[]> {
     return list.map(normalizeJob);
   } catch (error) {
     throw new Error(extractErrorMessage(error, 'Failed to load jobs'));
+  }
+}
+
+export async function enqueueJob(input: JobEnqueueInput): Promise<number> {
+  try {
+    const { data } = await client.post<{ queueId?: unknown }>('/jobs/enqueue', {
+      title: input.title.trim(),
+      url: input.url.trim(),
+      company: input.company?.trim() || undefined,
+      description: input.description?.trim() || undefined,
+    });
+    const queueId = Number(data.queueId);
+    if (!Number.isInteger(queueId)) {
+      throw new Error('Queue did not return an id');
+    }
+    return queueId;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to queue job'));
+  }
+}
+
+function readCount(value: unknown): number {
+  const count = Number(value);
+  return Number.isFinite(count) ? count : 0;
+}
+
+function normalizeQueueSummary(raw: unknown): QueueSummary {
+  const record = (raw ?? {}) as Record<string, unknown>;
+  const errors = Array.isArray(record.recentErrors) ? record.recentErrors : [];
+
+  return {
+    pending: readCount(record.pending),
+    processing: readCount(record.processing),
+    failed: readCount(record.failed),
+    recentErrors: errors.map((item) => {
+      const row = (item ?? {}) as Record<string, unknown>;
+      return {
+        id: readCount(row.id),
+        errorMessage:
+          typeof row.error_message === 'string'
+            ? row.error_message
+            : typeof row.errorMessage === 'string'
+              ? row.errorMessage
+              : '',
+        createdAt:
+          typeof row.created_at === 'string'
+            ? row.created_at
+            : typeof row.createdAt === 'string'
+              ? row.createdAt
+              : '',
+      };
+    }),
+  };
+}
+
+export async function fetchQueueSummary(): Promise<QueueSummary> {
+  try {
+    const { data } = await client.get<unknown>('/jobs/queue');
+    return normalizeQueueSummary(data);
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to load queue'));
+  }
+}
+
+export async function updateCoverLetter(id: number, coverLetter: string): Promise<string> {
+  try {
+    const { data } = await client.patch<{ coverLetter?: unknown }>(`/jobs/${id}`, {
+      coverLetter,
+    });
+    return typeof data.coverLetter === 'string' ? data.coverLetter : coverLetter;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to save cover letter'));
   }
 }

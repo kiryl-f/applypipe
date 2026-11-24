@@ -1,6 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fetchJobs, type Job } from '../lib/api';
+  import {
+    fetchJobs,
+    fetchQueueSummary,
+    updateCoverLetter,
+    type Job,
+    type QueueSummary,
+  } from '../lib/api';
+  import AddJobForm from './AddJobForm.svelte';
+  import QueueStrip from './QueueStrip.svelte';
+
+  const POLL_MS = 4000;
 
   let jobs = $state<Job[]>([]);
   let loading = $state(true);
@@ -9,30 +19,120 @@
   let query = $state('');
   let company = $state('ALL');
   let selectedId = $state<number | null>(null);
+  let adding = $state(false);
+
+  let queueSummary = $state<QueueSummary | null>(null);
+  let queueError = $state<string | null>(null);
+  let queueNotice = $state<string | null>(null);
+  let activeCount = 0;
+  let queueRequest = 0;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  let draftJobId = $state<number | null>(null);
+  let letterDraft = $state('');
+  let savedLetter = $state('');
+  let saving = $state(false);
+  let letterError = $state<string | null>(null);
 
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const dirty = $derived(letterDraft !== savedLetter);
+
   onMount(() => {
     void loadJobs();
+    void refreshQueue();
     return () => {
+      stopPolling();
       if (copyTimer) clearTimeout(copyTimer);
     };
   });
 
-  async function loadJobs(): Promise<void> {
-    loading = true;
-    error = null;
+  function stopPolling(): void {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function schedulePoll(): void {
+    stopPolling();
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
+      void refreshQueue();
+    }, POLL_MS);
+  }
+
+  async function refreshQueue(options?: { afterEnqueue?: boolean }): Promise<void> {
+    const request = ++queueRequest;
     try {
-      jobs = await fetchJobs();
-      if (selectedId === null && jobs.length > 0) {
-        selectedId = jobs[0].id;
+      const summary = await fetchQueueSummary();
+      if (request !== queueRequest) return;
+
+      const nextActive = summary.pending + summary.processing;
+      const previousActive = activeCount;
+      queueSummary = summary;
+      queueError = null;
+      activeCount = nextActive;
+
+      if (previousActive > 0 && nextActive < previousActive) {
+        await loadJobs({ silent: true });
+      } else if (options?.afterEnqueue && nextActive === 0) {
+        await loadJobs({ silent: true });
       }
+
+      if (request !== queueRequest) return;
+      if (nextActive > 0) schedulePoll();
+      else stopPolling();
+    } catch (err) {
+      if (request !== queueRequest) return;
+      queueError = err instanceof Error ? err.message : 'Failed to load queue';
+      if (activeCount > 0) schedulePoll();
+    }
+  }
+
+  async function loadJobs(options?: { silent?: boolean }): Promise<void> {
+    const silent = options?.silent === true;
+    if (!silent) {
+      loading = true;
+      error = null;
+    }
+    try {
+      const next = await fetchJobs();
+      applyJobList(next);
+      if (!silent) error = null;
     } catch (err) {
       error = err instanceof Error ? err.message : 'Failed to load jobs';
     } finally {
-      loading = false;
+      if (!silent) loading = false;
     }
+  }
+
+  function applyJobList(next: Job[]): void {
+    jobs = next;
+    if (selectedId !== null && !next.some((job) => job.id === selectedId)) {
+      selectedId = next[0]?.id ?? null;
+    } else if (selectedId === null && next.length > 0) {
+      selectedId = next[0].id;
+    }
+    const current = next.find((job) => job.id === selectedId) ?? null;
+    adoptLetter(current, false);
+  }
+
+  function adoptLetter(job: Job | null, force: boolean): void {
+    const nextSaved = job?.coverLetter ?? '';
+    if (!job || force || job.id !== draftJobId) {
+      draftJobId = job?.id ?? null;
+      letterDraft = nextSaved;
+      savedLetter = nextSaved;
+      copied = false;
+      letterError = null;
+      return;
+    }
+    if (letterDraft === savedLetter) {
+      letterDraft = nextSaved;
+    }
+    savedLetter = nextSaved;
   }
 
   const companies = $derived.by(() => {
@@ -60,19 +160,49 @@
     return jobs.find((job) => job.id === selectedId) ?? null;
   });
 
-  function hasCoverLetter(job: Job | null): boolean {
-    return !!job?.coverLetter && job.coverLetter.trim().length > 0;
+  function selectJob(id: number): void {
+    adding = false;
+    queueNotice = null;
+    selectedId = id;
+    const job = jobs.find((item) => item.id === id) ?? null;
+    adoptLetter(job, true);
   }
 
-  function selectJob(id: number): void {
-    selectedId = id;
-    copied = false;
+  function openAddForm(): void {
+    adding = !adding;
+    if (adding) queueNotice = null;
+  }
+
+  function closeAddForm(): void {
+    adding = false;
+  }
+
+  function handleQueued(): void {
+    adding = false;
+    queueNotice = 'Queued. It will show up in the list after the cover letter is written.';
+    void refreshQueue({ afterEnqueue: true });
+  }
+
+  async function saveCoverLetter(): Promise<void> {
+    if (!selected || !dirty || saving) return;
+    const id = selected.id;
+    saving = true;
+    letterError = null;
+    try {
+      const text = await updateCoverLetter(id, letterDraft);
+      savedLetter = text;
+      letterDraft = text;
+      jobs = jobs.map((job) => (job.id === id ? { ...job, coverLetter: text } : job));
+    } catch (err) {
+      letterError = err instanceof Error ? err.message : 'Failed to save cover letter';
+    } finally {
+      saving = false;
+    }
   }
 
   async function copyCoverLetter(): Promise<void> {
-    const letter = selected?.coverLetter;
-    if (!letter) return;
-    const ok = await writeClipboard(letter);
+    if (!letterDraft) return;
+    const ok = await writeClipboard(letterDraft);
     if (!ok) return;
     copied = true;
     if (copyTimer) clearTimeout(copyTimer);
@@ -126,8 +256,19 @@
 </script>
 
 <div class="workspace">
+  <QueueStrip summary={queueSummary} notice={queueNotice} error={queueError} />
+
   <aside class="rail">
     <div class="rail__filters">
+      <button
+        class="btn btn--ghost rail__add"
+        type="button"
+        aria-pressed={adding}
+        onclick={openAddForm}
+      >
+        {adding ? 'Close' : 'Add job'}
+      </button>
+
       <input
         class="search"
         type="search"
@@ -171,7 +312,7 @@
             <li>
               <button
                 class="jobitem"
-                class:active={job.id === selectedId}
+                class:active={job.id === selectedId && !adding}
                 type="button"
                 onclick={() => selectJob(job.id)}
               >
@@ -189,7 +330,9 @@
   </aside>
 
   <main class="reader">
-    {#if selected}
+    {#if adding}
+      <AddJobForm onqueued={handleQueued} oncancel={closeAddForm} />
+    {:else if selected}
       <article class="detail">
         <header class="detail__head">
           <h1 class="detail__title">{selected.title}</h1>
@@ -203,23 +346,48 @@
           </div>
         </header>
 
-        {#if hasCoverLetter(selected)}
-          <div class="detail__actions">
-            <button class="btn btn--primary" type="button" onclick={copyCoverLetter}>
-              {copied ? 'Copied' : 'Copy cover letter'}
-            </button>
-          </div>
+        {#if selected.description?.trim()}
+          <details class="description">
+            <summary>Job description</summary>
+            <p class="description__text">{selected.description}</p>
+          </details>
+        {/if}
 
-          <section class="letter">
-            <p class="letter__text">{selected.coverLetter}</p>
-          </section>
-        {:else}
-          <section class="letter">
+        <div class="detail__actions">
+          <button
+            class="btn btn--primary"
+            type="button"
+            onclick={copyCoverLetter}
+            disabled={!letterDraft}
+          >
+            {copied ? 'Copied' : 'Copy cover letter'}
+          </button>
+          <button
+            class="btn btn--ghost"
+            type="button"
+            onclick={saveCoverLetter}
+            disabled={!dirty || saving}
+          >
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+
+        {#if letterError}
+          <p class="detail__error" role="alert">{letterError}</p>
+        {/if}
+
+        <section class="letter">
+          {#if !savedLetter.trim() && !letterDraft.trim()}
             <p class="letter__empty">
               No cover letter has been generated for this role yet.
             </p>
-          </section>
-        {/if}
+          {/if}
+          <textarea
+            class="letter__input"
+            aria-label="Cover letter"
+            bind:value={letterDraft}
+          ></textarea>
+        </section>
       </article>
     {:else}
       <div class="reader__empty">
@@ -233,6 +401,8 @@
   .workspace {
     display: grid;
     grid-template-columns: 320px 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100%;
     min-height: 0;
     overflow: hidden;
   }
@@ -251,6 +421,16 @@
     gap: 10px;
     padding: 14px;
     border-bottom: 1px solid var(--border);
+  }
+
+  .rail__add {
+    width: 100%;
+  }
+
+  .rail__add[aria-pressed='true'] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-hover);
   }
 
   .search {
@@ -428,8 +608,39 @@
     text-decoration: underline;
   }
 
+  .description {
+    margin-top: 18px;
+  }
+
+  .description summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-muted);
+  }
+
+  .description__text {
+    margin: 10px 0 0;
+    white-space: pre-wrap;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--ink);
+  }
+
   .detail__actions {
+    display: flex;
+    gap: 8px;
     margin: 20px 0;
+  }
+
+  .detail__error {
+    margin: -8px 0 14px;
+    padding: 8px 10px;
+    background: var(--danger-soft);
+    border: 1px solid var(--danger-border);
+    color: var(--danger);
+    border-radius: 6px;
+    font-size: 13px;
   }
 
   .letter {
@@ -439,16 +650,27 @@
     padding: 24px 26px;
   }
 
-  .letter__text {
+  .letter__input {
+    display: block;
+    width: 100%;
+    min-height: 240px;
+    resize: vertical;
+    border: none;
+    padding: 0;
     margin: 0;
-    white-space: pre-wrap;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
     font-size: 15px;
     line-height: 1.7;
-    color: var(--ink);
+  }
+
+  .letter__input:focus {
+    outline: none;
   }
 
   .letter__empty {
-    margin: 0;
+    margin: 0 0 12px;
     font-size: 14px;
     font-style: italic;
     color: var(--ink-faint);
