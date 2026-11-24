@@ -25,6 +25,7 @@
   let queueError = $state<string | null>(null);
   let queueNotice = $state<string | null>(null);
   let activeCount = 0;
+  let trackEnqueue = false;
   let queueRequest = 0;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -63,7 +64,7 @@
     }, POLL_MS);
   }
 
-  async function refreshQueue(options?: { afterEnqueue?: boolean }): Promise<void> {
+  async function refreshQueue(): Promise<void> {
     const request = ++queueRequest;
     try {
       const summary = await fetchQueueSummary();
@@ -71,13 +72,15 @@
 
       const nextActive = summary.pending + summary.retrying + summary.processing;
       const previousActive = activeCount;
+      const tracking = trackEnqueue;
       queueSummary = summary;
       queueError = null;
       activeCount = nextActive;
+      if (nextActive === 0) trackEnqueue = false;
 
       if (previousActive > 0 && nextActive < previousActive) {
         await loadJobs({ silent: true });
-      } else if (options?.afterEnqueue && nextActive === 0) {
+      } else if (tracking && nextActive === 0) {
         await loadJobs({ silent: true });
       }
 
@@ -87,7 +90,7 @@
     } catch (err) {
       if (request !== queueRequest) return;
       queueError = err instanceof Error ? err.message : 'Failed to load queue';
-      if (activeCount > 0) schedulePoll();
+      if (activeCount > 0 || trackEnqueue) schedulePoll();
     }
   }
 
@@ -180,7 +183,8 @@
   function handleQueued(): void {
     adding = false;
     queueNotice = 'Queued. It will show up in the list after the cover letter is written.';
-    void refreshQueue({ afterEnqueue: true });
+    trackEnqueue = true;
+    void refreshQueue();
   }
 
   async function saveCoverLetter(): Promise<void> {
