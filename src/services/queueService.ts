@@ -17,6 +17,7 @@ export interface QueueSummary {
 
 export interface QueueService {
   enqueue(jobData: any): Promise<{ queueId: number }>;
+  hasActiveUrl(url: string): Promise<boolean>;
   leaseNextJob(workerId: string): Promise<QueueItem | null>;
   completeJob(queueId: number): Promise<void>;
   failJob(queueId: number, errorMessage: string, maxAttempts?: number): Promise<void>;
@@ -33,6 +34,27 @@ export function createQueueService(db: sqlite3.Database): QueueService {
           logger.debug('Job enqueued successfully', { queueId: this.lastID });
           resolve({ queueId: this.lastID });
         });
+      });
+    },
+
+    hasActiveUrl: (url: string): Promise<boolean> => {
+      return new Promise((resolve, reject) => {
+        db.all(
+          `SELECT job_data FROM job_queue WHERE status IN ('PENDING', 'PROCESSING')`,
+          [],
+          (err, rows: Array<{ job_data: string }> = []) => {
+            if (err) return reject(err);
+            const taken = rows.some((row) => {
+              try {
+                const data = JSON.parse(row.job_data) as { url?: unknown };
+                return data.url === url;
+              } catch {
+                return false;
+              }
+            });
+            resolve(taken);
+          }
+        );
       });
     },
 

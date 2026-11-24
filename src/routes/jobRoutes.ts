@@ -9,16 +9,32 @@ export function createJobRoutes(queueService: QueueService, jobService: JobServi
     try {
       const { title, company, url, description } = req.body as Partial<JobInput>;
 
-      if (!title || !url) {
+      const trimmedTitle = title?.trim() ?? '';
+      const trimmedUrl = url?.trim() ?? '';
+      if (!trimmedTitle || !trimmedUrl) {
         return res.status(400).json({
           error: 'Both "title" and "url" are required.',
         });
       }
 
+      const existing = await jobService.findByUrl(trimmedUrl);
+      if (existing) {
+        return res.status(409).json({
+          error: 'A job with this URL is already in your list.',
+        });
+      }
+
+      const alreadyQueued = await queueService.hasActiveUrl(trimmedUrl);
+      if (alreadyQueued) {
+        return res.status(409).json({
+          error: 'This URL is already waiting in the queue.',
+        });
+      }
+
       const { queueId } = await queueService.enqueue({
-        title: title.trim(),
+        title: trimmedTitle,
         company: company?.trim() || 'Unknown',
-        url: url.trim(),
+        url: trimmedUrl,
         description: description?.trim() || '',
       });
 

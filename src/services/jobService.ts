@@ -17,6 +17,7 @@ export interface JobRecord extends JobInput {
 export interface JobService {
   saveJob(jobData: JobInput): Promise<{ id: number }>;
   getAllJobs(): Promise<JobRecord[]>;
+  findByUrl(url: string): Promise<JobRecord | null>;
   updateCoverLetter(id: number, coverLetter: string): Promise<boolean>;
 }
 
@@ -39,6 +40,15 @@ export function createJobService(db: sqlite3.Database): JobService {
         db.all(`SELECT * FROM jobs ORDER BY created_at DESC`, [], (err, rows) => {
           if (err) return reject(err);
           resolve(rows as JobRecord[]);
+        });
+      });
+    },
+
+    findByUrl: (url: string): Promise<JobRecord | null> => {
+      return new Promise((resolve, reject) => {
+        db.get(`SELECT * FROM jobs WHERE url = ?`, [url], (err, row) => {
+          if (err) return reject(err);
+          resolve((row as JobRecord) ?? null);
         });
       });
     },

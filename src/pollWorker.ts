@@ -7,6 +7,14 @@ import { logger } from './utils/logger';
 
 const WORKER_ID = `worker_${Math.random().toString(36).substring(2, 7)}`;
 const POLL_INTERVAL_MS = 3000;
+const DUPLICATE_URL_MESSAGE = 'A job with this URL is already in your list.';
+
+function isDuplicateUrlError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String(err.code) : '';
+  const message = 'message' in err ? String(err.message) : '';
+  return code === 'SQLITE_CONSTRAINT' && message.includes('jobs.url');
+}
 
 const db = setupDatabase(config.dbPath);
 const queueService = createQueueService(db);
@@ -31,6 +39,15 @@ async function pollQueue() {
       const jobData = JSON.parse(item.job_data);
 
       try {
+        if (typeof jobData.url === 'string' && jobData.url.trim()) {
+          const existing = await jobService.findByUrl(jobData.url);
+          if (existing) {
+            logger.error(`[${WORKER_ID}] Queue item #${item.id} duplicates a saved job`);
+            await queueService.failJob(item.id, DUPLICATE_URL_MESSAGE, 1);
+            continue;
+          }
+        }
+
         const dummyResume = "Experienced Backend Engineer skilled in TypeScript, Node.js, SQLite, and REST APIs.";
 
         const coverLetter = await aiService.generateCoverLetter(dummyResume, jobData.description || jobData.title);
@@ -47,8 +64,10 @@ async function pollQueue() {
         logger.info(`[${WORKER_ID}] Successfully processed queue item #${item.id}`);
 
       } catch (aiError: any) {
-        logger.error(`[${WORKER_ID}] Failed processing queue item #${item.id}: ${aiError.message}`);
-        await queueService.failJob(item.id, aiError.message);
+        const duplicate = isDuplicateUrlError(aiError);
+        const message = duplicate ? DUPLICATE_URL_MESSAGE : aiError.message;
+        logger.error(`[${WORKER_ID}] Failed processing queue item #${item.id}: ${message}`);
+        await queueService.failJob(item.id, message, duplicate ? 1 : undefined);
       }
 
     } catch (err: any) {
