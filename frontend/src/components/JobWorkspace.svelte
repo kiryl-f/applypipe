@@ -69,7 +69,7 @@
       const summary = await fetchQueueSummary();
       if (request !== queueRequest) return;
 
-      const nextActive = summary.pending + summary.processing;
+      const nextActive = summary.pending + summary.retrying + summary.processing;
       const previousActive = activeCount;
       queueSummary = summary;
       queueError = null;

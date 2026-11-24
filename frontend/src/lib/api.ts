@@ -31,6 +31,7 @@ export interface QueueError {
 
 export interface QueueSummary {
   pending: number;
+  retrying: number;
   processing: number;
   failed: number;
   recentErrors: QueueError[];
@@ -170,6 +171,7 @@ function normalizeQueueSummary(raw: unknown): QueueSummary {
 
   return {
     pending: readCount(record.pending),
+    retrying: readCount(record.retrying),
     processing: readCount(record.processing),
     failed: readCount(record.failed),
     recentErrors: errors.map((item) => {

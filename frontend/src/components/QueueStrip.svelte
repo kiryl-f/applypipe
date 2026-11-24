@@ -10,7 +10,7 @@
   let { summary, notice, error }: Props = $props();
 
   const newestError = $derived.by(() => {
-    if (!summary || summary.failed <= 0) return null;
+    if (!summary || (summary.failed <= 0 && summary.retrying <= 0)) return null;
     const message = summary.recentErrors[0]?.errorMessage?.trim();
     return message ? message : null;
   });
@@ -20,6 +20,8 @@
   {#if summary}
     <p class="queue__counts">
       <span>{summary.pending} waiting</span>
+      <span class="queue__dot" aria-hidden="true">·</span>
+      <span class:queue__retrying={summary.retrying > 0}>{summary.retrying} retrying</span>
       <span class="queue__dot" aria-hidden="true">·</span>
       <span>{summary.processing} writing</span>
       <span class="queue__dot" aria-hidden="true">·</span>
@@ -60,6 +62,10 @@
   .queue__dot {
     margin: 0 6px;
     color: var(--ink-faint);
+  }
+
+  .queue__retrying {
+    color: var(--ink);
   }
 
   .queue__failed {

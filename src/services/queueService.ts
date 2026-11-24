@@ -10,6 +10,7 @@ export interface QueueItem {
 
 export interface QueueSummary {
   pending: number;
+  retrying: number;
   processing: number;
   failed: number;
   recentErrors: Array<{ id: number; error_message: string; created_at: string }>;
@@ -148,20 +149,38 @@ export function createQueueService(db: sqlite3.Database): QueueService {
 
     getQueueSummary: (): Promise<QueueSummary> => {
       return new Promise((resolve, reject) => {
-        db.all(
-          `SELECT status, COUNT(*) as count FROM job_queue GROUP BY status`,
-          [],
-          (err: Error | null, rows: Array<{ status: string; count: number }> = []) => {
-            if (err) return reject(err);
+        const countsQuery = `
+          SELECT
+            COALESCE(SUM(CASE
+              WHEN status = 'PENDING' AND (error_message IS NULL OR TRIM(error_message) = '') THEN 1
+              ELSE 0
+            END), 0) AS pending,
+            COALESCE(SUM(CASE
+              WHEN status = 'PENDING' AND error_message IS NOT NULL AND TRIM(error_message) != '' THEN 1
+              ELSE 0
+            END), 0) AS retrying,
+            COALESCE(SUM(CASE WHEN status = 'PROCESSING' THEN 1 ELSE 0 END), 0) AS processing,
+            COALESCE(SUM(CASE WHEN status IN ('FAILED', 'DEAD_LETTER') THEN 1 ELSE 0 END), 0) AS failed
+          FROM job_queue
+        `;
 
-            const counts: Record<string, number> = {};
-            for (const r of rows) counts[r.status] = r.count;
+        db.get(
+          countsQuery,
+          [],
+          (
+            err: Error | null,
+            counts: { pending: number; retrying: number; processing: number; failed: number } | undefined
+          ) => {
+            if (err) return reject(err);
 
             db.all(
               `SELECT id, error_message, created_at
                FROM job_queue
-               WHERE status IN ('FAILED', 'DEAD_LETTER') AND error_message IS NOT NULL
-               ORDER BY id DESC LIMIT 5`,
+               WHERE error_message IS NOT NULL
+                 AND TRIM(error_message) != ''
+                 AND status IN ('PENDING', 'FAILED', 'DEAD_LETTER')
+               ORDER BY CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END, id DESC
+               LIMIT 5`,
               [],
               (
                 err2: Error | null,
@@ -170,9 +189,10 @@ export function createQueueService(db: sqlite3.Database): QueueService {
                 if (err2) return reject(err2);
 
                 resolve({
-                  pending: counts['PENDING'] ?? 0,
-                  processing: counts['PROCESSING'] ?? 0,
-                  failed: (counts['FAILED'] ?? 0) + (counts['DEAD_LETTER'] ?? 0),
+                  pending: counts?.pending ?? 0,
+                  retrying: counts?.retrying ?? 0,
+                  processing: counts?.processing ?? 0,
+                  failed: counts?.failed ?? 0,
                   recentErrors: errRows,
                 });
               }
