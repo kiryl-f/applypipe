@@ -35,6 +35,11 @@
         company: company.trim() || undefined,
         description: description.trim() || undefined,
       });
+      title = '';
+      url = '';
+      company = '';
+      description = '';
+      error = null;
       onqueued(queueId);
     } catch (err) {
       error = err instanceof Error ? err.message : 'Failed to queue job';
