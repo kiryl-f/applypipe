@@ -1,0 +1,233 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { fetchProfile, saveProfile, type BoardInput, type Profile, type SearchCadence } from '../lib/api';
+  import BoardEditor from './BoardEditor.svelte';
+  import LoadingBlock from './LoadingBlock.svelte';
+  import InlineFeedback from './InlineFeedback.svelte';
+  import SetupSteps from './SetupSteps.svelte';
+
+  const DEFAULT_BOARDS: BoardInput[] = [
+    { source: 'greenhouse', companyName: 'Cloudflare', boardToken: 'cloudflare' },
+    { source: 'greenhouse', companyName: 'Vercel', boardToken: 'vercel' },
+  ];
+
+  let loading = $state(true);
+  let saving = $state(false);
+  let error = $state<string | null>(null);
+  let savedNote = $state<string | null>(null);
+  let keywordsText = $state('');
+  let locationsText = $state('');
+  let resume = $state('');
+  let boards = $state<BoardInput[]>([]);
+  let searchCadence = $state<SearchCadence>('off');
+
+  const readiness = $derived.by(() => {
+    const hasResume = resume.trim().length > 0;
+    const hasKeywords = splitList(keywordsText).length > 0;
+    const hasBoards = boards.some((b) => b.companyName.trim() && b.boardToken.trim());
+    const readyForSearch = hasKeywords && hasBoards;
+    const steps = [hasResume, hasKeywords, hasBoards];
+    const doneCount = steps.filter(Boolean).length;
+    return { hasResume, hasKeywords, hasBoards, readyForSearch, doneCount };
+  });
+
+  onMount(() => {
+    void load();
+  });
+
+  function splitList(value: string): string[] {
+    return value
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  async function load(): Promise<void> {
+    loading = true;
+    error = null;
+    try {
+      const profile = await fetchProfile();
+      applyProfile(profile);
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Failed to load profile';
+    } finally {
+      loading = false;
+    }
+  }
+
+  function applyProfile(profile: Profile): void {
+    keywordsText = profile.keywords.join(', ');
+    locationsText = profile.locations.join(', ');
+    resume = profile.resume;
+    searchCadence = profile.searchCadence;
+    if (profile.boards.length > 0) {
+      boards = profile.boards.map((board) => ({ ...board }));
+    } else if (profile.configured) {
+      boards = [{ source: 'greenhouse', companyName: '', boardToken: '' }];
+    } else {
+      boards = DEFAULT_BOARDS.map((board) => ({ ...board }));
+    }
+  }
+
+  function payload(): Omit<Profile, 'configured'> {
+    return {
+      resume,
+      keywords: splitList(keywordsText),
+      locations: splitList(locationsText),
+      boards: boards.filter((board) => board.companyName.trim() || board.boardToken.trim()),
+      searchCadence,
+    };
+  }
+
+  async function save(): Promise<void> {
+    if (saving) return;
+    saving = true;
+    error = null;
+    savedNote = null;
+    try {
+      const profile = await saveProfile(payload());
+      applyProfile(profile);
+      savedNote = 'Profile saved.';
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Failed to save profile';
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+<div class="profile-page page-scroll">
+  <div class="profile">
+    <h1 class="page-title">Profile</h1>
+    <p class="page-lead">Three steps so Jobs can search boards and write cover letters.</p>
+
+    {#if loading}
+      <LoadingBlock variant="page" label="Loading profile…" />
+    {:else}
+      <SetupSteps {readiness} />
+      <section class="form-group" aria-labelledby="resume-heading">
+        <h2 id="resume-heading" class="form-group__title">Resume</h2>
+        <p class="form-group__sub">Used when you write a cover letter.</p>
+        <label class="field">
+          <textarea
+            class="field__input profile__resume"
+            bind:value={resume}
+            placeholder="Paste your resume text here."
+            disabled={saving}
+            aria-label="Resume"
+          ></textarea>
+        </label>
+      </section>
+
+      <section class="form-group" aria-labelledby="search-heading">
+        <h2 id="search-heading" class="form-group__title">Search preferences</h2>
+        <p class="form-group__sub">Save here, then run search from Jobs, or let it run once a day.</p>
+
+        <label class="field">
+          <span class="field__label">Keywords</span>
+          <input
+            class="field__input"
+            type="text"
+            bind:value={keywordsText}
+            placeholder="backend, typescript, product"
+            disabled={saving}
+          />
+        </label>
+
+        <label class="field">
+          <span class="field__label">Locations</span>
+          <input
+            class="field__input"
+            type="text"
+            bind:value={locationsText}
+            placeholder="Remote, Berlin, New York"
+            disabled={saving}
+          />
+        </label>
+
+        <label class="field">
+          <span class="field__label">Automatic search</span>
+          <select class="field__input" bind:value={searchCadence} disabled={saving}>
+            <option value="off">Off</option>
+            <option value="daily">Daily</option>
+          </select>
+        </label>
+
+        <BoardEditor boards={boards} disabled={saving} onchange={(next) => (boards = next)} />
+      </section>
+
+      {#if error}
+        <p class="form-error" role="alert">{error}</p>
+      {/if}
+      <InlineFeedback tone="success" message={savedNote} ondismiss={() => (savedNote = null)} />
+
+      <footer class="profile__dock chrome-bar">
+        <button
+          class="btn btn--primary btn--hero"
+          class:btn--busy={saving}
+          type="button"
+          onclick={save}
+          disabled={saving}
+        >
+          {saving ? 'Saving…' : 'Save profile'}
+        </button>
+        {#if readiness.readyForSearch}
+          <p class="profile__dock-note">Saved settings are used when you run search on Jobs.</p>
+        {/if}
+      </footer>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .profile-page {
+    background: var(--surface);
+  }
+
+  .profile {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: var(--page-gutter) var(--page-gutter) 120px;
+  }
+
+  .profile__resume {
+    min-height: 200px;
+    resize: vertical;
+    line-height: 1.55;
+    background: var(--surface-raised);
+  }
+
+  .profile__dock {
+    position: sticky;
+    bottom: 0;
+    margin: 24px calc(-1 * var(--page-gutter)) -120px;
+    padding: 14px var(--page-gutter) calc(14px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 2;
+  }
+
+  .profile__dock-note {
+    margin: 0;
+    font-size: 13px;
+    color: var(--ink-muted);
+    text-align: center;
+  }
+
+  .profile :global(.form-group__title) {
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  @media (max-width: 800px) {
+    .profile {
+      padding: 16px 16px 96px;
+    }
+
+    .profile__dock {
+      margin-left: -16px;
+      margin-right: -16px;
+    }
+  }
+</style>

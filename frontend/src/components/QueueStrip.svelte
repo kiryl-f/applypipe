@@ -1,13 +1,16 @@
 <script lang="ts">
-  import type { QueueSummary } from '../lib/api';
+  import type { Job, QueueSummary } from '../lib/api';
+  import { formatQueueActivity } from '../lib/queueActivity';
 
   interface Props {
     summary: QueueSummary | null;
     notice: string | null;
     error: string | null;
+    jobs?: Job[];
+    variant?: 'strip' | 'banner';
   }
 
-  let { summary, notice, error }: Props = $props();
+  let { summary, notice, error, jobs = [], variant = 'strip' }: Props = $props();
 
   const newestError = $derived.by(() => {
     if (!summary || (summary.failed <= 0 && summary.retrying <= 0)) return null;
@@ -15,98 +18,72 @@
     return message ? message : null;
   });
 
-  const searching = $derived((summary?.tasks ?? []).some((task) => task.type === 'search'));
+  const activity = $derived(formatQueueActivity(summary, jobs));
 
-  const searchLine = $derived.by(() => {
-    const run = summary?.lastSearch;
-    if (!run || run.summaries.length === 0) return null;
-    const saved = run.summaries.reduce((sum, item) => sum + item.saved, 0);
-    const failed = run.summaries.filter((item) => item.errors > 0).length;
-    const parts = [`Last search saved ${saved}`];
-    if (failed > 0) parts.push(`${failed} ${failed === 1 ? 'source' : 'sources'} failed`);
-    if (run.notes[0]) parts.push(run.notes[0]);
-    return parts.join(' · ');
-  });
+  const bannerLine = $derived.by(() => activity || notice || null);
+  const visible = $derived(Boolean(activity || newestError || notice || error));
 </script>
 
-<div class="queue" aria-live="polite">
-  {#if summary}
-    <p class="queue__counts">
-      <span>{summary.pending} waiting</span>
-      <span class="queue__dot" aria-hidden="true">·</span>
-      <span class:queue__retrying={summary.retrying > 0}>{summary.retrying} retrying</span>
-      <span class="queue__dot" aria-hidden="true">·</span>
-      <span>{summary.processing} running</span>
-      <span class="queue__dot" aria-hidden="true">·</span>
-      <span class:queue__failed={summary.failed > 0}>{summary.failed} failed</span>
-    </p>
-  {:else if !error}
-    <p class="queue__counts">Checking the queue…</p>
+{#if visible}
+  {#if variant === 'banner'}
+    <div class="queue queue--banner" aria-live="polite">
+      {#if bannerLine}
+        <p class="queue__line">{bannerLine}</p>
+      {/if}
+      {#if newestError || error}
+        <p class="queue__error" role="alert">{newestError ?? error}</p>
+      {/if}
+    </div>
+  {:else}
+    <div class="queue" aria-live="polite">
+      {#if activity}
+        <p class="queue__line">{activity}</p>
+      {/if}
+      {#if newestError}
+        <p class="queue__error" role="alert">{newestError}</p>
+      {/if}
+      {#if notice}
+        <p class="queue__line">{notice}</p>
+      {/if}
+      {#if error}
+        <p class="queue__error" role="alert">{error}</p>
+      {/if}
+    </div>
   {/if}
-
-  {#if searching}
-    <p class="queue__notice">Searching company boards…</p>
-  {/if}
-
-  {#if searchLine}
-    <p class="queue__note">{searchLine}</p>
-  {/if}
-
-  {#if newestError}
-    <p class="queue__error" role="alert">{newestError}</p>
-  {/if}
-
-  {#if notice}
-    <p class="queue__notice">{notice}</p>
-  {/if}
-
-  {#if error}
-    <p class="queue__error" role="alert">{error}</p>
-  {/if}
-</div>
+{/if}
 
 <style>
   .queue {
     grid-column: 1 / -1;
     padding: 8px 16px;
     background: var(--surface);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--separator);
   }
 
-  .queue__counts {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--ink-muted);
+  .queue--banner {
+    grid-column: unset;
+    padding: 10px 12px;
+    border: none;
+    border-radius: var(--radius);
+    background: var(--accent-soft);
+    border-bottom: none;
   }
 
-  .queue__dot {
-    margin: 0 6px;
-    color: var(--ink-faint);
-  }
-
-  .queue__retrying {
-    color: var(--ink);
-  }
-
-  .queue__failed {
-    color: var(--danger);
-  }
-
-  .queue__notice,
+  .queue__line,
   .queue__error {
-    margin: 4px 0 0;
+    margin: 0;
     font-size: 13px;
-  }
-
-  .queue__note {
-    margin: 4px 0 0;
-    color: var(--ink-faint);
-    font-size: 12px;
     line-height: 1.4;
   }
 
-  .queue__notice {
+  .queue__line + .queue__line,
+  .queue__line + .queue__error,
+  .queue__error + .queue__line,
+  .queue__error + .queue__error {
+    margin-top: 4px;
+  }
+
+  .queue__line {
     color: var(--ink);
   }
 

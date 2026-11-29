@@ -1,16 +1,20 @@
 <script lang="ts">
-  import { login, type User } from '../lib/api';
+  import { login, setupAccount, type User } from '../lib/api';
 
   interface Props {
+    needsSetup: boolean;
     signedin: (user: User) => void;
   }
 
-  let { signedin }: Props = $props();
+  let { needsSetup, signedin }: Props = $props();
 
   let username = $state('');
   let password = $state('');
   let submitting = $state(false);
   let error = $state<string | null>(null);
+  let dismissedSetup = $state(false);
+
+  const setupMode = $derived(needsSetup && !dismissedSetup);
 
   async function handleSubmit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -21,14 +25,22 @@
       error = 'Enter your username and password.';
       return;
     }
+    if (setupMode && password.length < 8) {
+      error = 'Use at least 8 characters for the password.';
+      return;
+    }
 
     submitting = true;
     error = null;
     try {
-      const user = await login(name, password);
+      const user = setupMode ? await setupAccount(name, password) : await login(name, password);
       signedin(user);
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Login failed';
+      const message = err instanceof Error ? err.message : setupMode ? 'Failed to create account' : 'Login failed';
+      if (setupMode && /already exists/i.test(message)) {
+        dismissedSetup = true;
+      }
+      error = message;
     } finally {
       submitting = false;
     }
@@ -36,9 +48,11 @@
 </script>
 
 <div class="login">
-  <form class="login__card" onsubmit={handleSubmit}>
-    <h1 class="login__title">ApplyPipe</h1>
-    <p class="login__subtitle">Sign in to your job application workspace.</p>
+  <form class="login__form" onsubmit={handleSubmit}>
+    <h1 class="login__title page-title">ApplyPipe</h1>
+    <p class="login__lead">
+      {setupMode ? 'Create the account for this ApplyPipe. Sign-up closes after this.' : 'Sign in to your job pipeline.'}
+    </p>
 
     <div class="field">
       <label class="field__label" for="username">Username</label>
@@ -58,18 +72,18 @@
         id="password"
         class="field__input"
         type="password"
-        autocomplete="current-password"
+        autocomplete={setupMode ? 'new-password' : 'current-password'}
         bind:value={password}
         disabled={submitting}
       />
     </div>
 
     {#if error}
-      <p class="login__error" role="alert">{error}</p>
+      <p class="form-error" role="alert">{error}</p>
     {/if}
 
-    <button class="btn btn--primary login__submit" type="submit" disabled={submitting}>
-      {submitting ? 'Signing in…' : 'Sign in'}
+    <button class="btn btn--primary btn--hero login__submit" type="submit" disabled={submitting}>
+      {submitting ? (setupMode ? 'Creating…' : 'Signing in…') : setupMode ? 'Create account' : 'Sign in'}
     </button>
   </form>
 </div>
@@ -83,67 +97,23 @@
     padding: 24px;
   }
 
-  .login__card {
+  .login__form {
     width: 100%;
-    max-width: 360px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 28px;
+    max-width: 320px;
   }
 
   .login__title {
-    margin: 0 0 4px;
-    font-size: 18px;
-    font-weight: 600;
+    margin: 0 0 8px;
   }
 
-  .login__subtitle {
+  .login__lead {
     margin: 0 0 20px;
+    font-size: 15px;
     color: var(--ink-muted);
-    font-size: 13px;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-bottom: 14px;
-  }
-
-  .field__label {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--ink);
-  }
-
-  .field__input {
-    font: inherit;
-    font-size: 14px;
-    padding: 8px 10px;
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    background: var(--surface);
-    color: var(--ink);
-  }
-
-  .field__input:focus {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
-  }
-
-  .login__error {
-    margin: 0 0 14px;
-    padding: 8px 10px;
-    background: var(--danger-soft);
-    border: 1px solid var(--danger-border);
-    color: var(--danger);
-    border-radius: 6px;
-    font-size: 13px;
+    line-height: 1.45;
   }
 
   .login__submit {
-    width: 100%;
+    margin-top: 4px;
   }
 </style>

@@ -21,6 +21,9 @@ export interface Job {
   externalId: string | null;
   postedAt: string | null;
   status: JobStatus;
+  matchScore: number;
+  notes: string;
+  appliedAt: string | null;
 }
 
 export interface JobFacets {
@@ -56,6 +59,8 @@ export interface JobEnqueueInput {
   location?: string;
 }
 
+export type SearchCadence = 'off' | 'daily';
+
 export type BoardSource = 'greenhouse' | 'lever' | 'ashby';
 
 export interface BoardInput {
@@ -69,6 +74,7 @@ export interface Profile {
   keywords: string[];
   locations: string[];
   boards: BoardInput[];
+  searchCadence: SearchCadence;
   configured: boolean;
 }
 
@@ -177,6 +183,9 @@ function normalizeJob(raw: unknown): Job {
     externalId: readString(record.external_id) ?? readString(record.externalId),
     postedAt: readString(record.posted_at) ?? readString(record.postedAt),
     status: normalizeStatus(record.status),
+    matchScore: readCount(record.match_score ?? record.matchScore),
+    notes: readString(record.notes) ?? '',
+    appliedAt: readString(record.applied_at) ?? readString(record.appliedAt),
   };
 }
 
@@ -200,6 +209,27 @@ export async function fetchCurrentUser(): Promise<User | null> {
       return null;
     }
     throw new Error(extractErrorMessage(error, 'Failed to check session'));
+  }
+}
+
+export async function fetchNeedsSetup(): Promise<boolean> {
+  try {
+    const { data } = await client.get<{ needsSetup?: boolean }>('/auth/setup');
+    return data.needsSetup === true;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to check setup'));
+  }
+}
+
+export async function setupAccount(username: string, password: string): Promise<User> {
+  try {
+    const { data } = await client.post<{ user: User }>('/auth/setup', {
+      username,
+      password,
+    });
+    return data.user;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to create account'));
   }
 }
 
@@ -354,6 +384,7 @@ function normalizeProfile(raw: unknown): Profile {
         boardToken: readString(row.boardToken) ?? '',
       };
     }),
+    searchCadence: record.searchCadence === 'daily' ? 'daily' : 'off',
     configured: record.configured === true,
   };
 }
@@ -377,6 +408,26 @@ export async function updateCoverLetter(id: number, coverLetter: string): Promis
     return job?.coverLetter ?? coverLetter;
   } catch (error) {
     throw new Error(extractErrorMessage(error, 'Failed to save cover letter'));
+  }
+}
+
+export async function updateJobDetails(
+  id: number,
+  details: { description: string; notes: string }
+): Promise<Job> {
+  try {
+    const { data } = await client.patch<{ job?: unknown }>(`/jobs/${id}`, details);
+    return normalizeJob(data.job ?? { id, ...details });
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to save role details'));
+  }
+}
+
+export async function deleteJob(id: number): Promise<void> {
+  try {
+    await client.delete(`/jobs/${id}`);
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to delete role'));
   }
 }
 
