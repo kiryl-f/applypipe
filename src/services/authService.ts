@@ -148,8 +148,32 @@ export function createAuthService(db: Database, options: AuthServiceOptions = {}
     await runQuery(db, `DELETE FROM sessions WHERE expires_at <= ?`, [nowIso]);
   }
 
+  async function countUsers(): Promise<number> {
+    const row = await getRow<{ count: number }>(db, `SELECT COUNT(*) AS count FROM users`);
+    return row?.count ?? 0;
+  }
+
+  async function createFirstUser(username: string, password: string): Promise<AuthUser | null> {
+    await runQuery(db, 'BEGIN IMMEDIATE');
+    try {
+      const row = await getRow<{ count: number }>(db, `SELECT COUNT(*) AS count FROM users`);
+      if ((row?.count ?? 0) > 0) {
+        await runQuery(db, 'ROLLBACK');
+        return null;
+      }
+      const user = await createUser(username, password);
+      await runQuery(db, 'COMMIT');
+      return user;
+    } catch (err) {
+      await runQuery(db, 'ROLLBACK').catch(() => undefined);
+      throw err;
+    }
+  }
+
   return {
     createUser,
+    createFirstUser,
+    countUsers,
     verifyCredentials,
     createSession,
     validateSession,
