@@ -35,6 +35,24 @@ function normalizePostedAt(value: string | undefined): string | undefined {
   return date.toISOString();
 }
 
+function keywordScore(job: ScrapedJob, keywords: string[]): number {
+  const terms = keywords.map((keyword) => keyword.toLowerCase().trim()).filter(Boolean);
+  if (terms.length === 0) return 0;
+  const haystack = `${job.title} ${job.description ?? ''}`.toLowerCase();
+  let score = 0;
+  for (const term of terms) {
+    if (haystack.includes(term)) score += 1;
+  }
+  return score;
+}
+
+function rankForSave(jobs: ScrapedJob[], keywords: string[]): Array<{ job: ScrapedJob; score: number }> {
+  return jobs
+    .map((job, index) => ({ job, index, score: keywordScore(job, keywords) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(({ job, score }) => ({ job, score }));
+}
+
 function isUniqueConstraint(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const code = 'code' in err ? String(err.code) : '';
@@ -94,13 +112,21 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config) {
     const located = locations.length > 0 ? scraped.filter((job) => matchesLocation(job, locations)) : scraped;
     summary.skipped += scraped.length - located.length;
 
-    const limited = located.slice(0, SAVE_CAP);
-    summary.skipped += located.length - limited.length;
-    if (located.length > SAVE_CAP) {
-      notes.push(`${scraper.name} matched ${located.length} roles; saved the first ${SAVE_CAP}.`);
+    const ranked = rankForSave(located, keywords);
+    const eligible = ranked.filter(({ job }) => job.url?.trim() && job.title?.trim());
+    summary.skipped += ranked.length - eligible.length;
+    const limited = eligible.slice(0, SAVE_CAP);
+    summary.skipped += eligible.length - limited.length;
+    const usingKeywords = keywords.some((keyword) => keyword.trim());
+    if (eligible.length > SAVE_CAP) {
+      notes.push(
+        usingKeywords
+          ? `${scraper.name} matched ${eligible.length} roles; saved the ${SAVE_CAP} strongest matches.`
+          : `${scraper.name} matched ${eligible.length} roles; saved the first ${SAVE_CAP}.`
+      );
     }
 
-    for (const job of limited) {
+    for (const { job, score } of limited) {
       const url = job.url?.trim() ?? '';
       const title = job.title?.trim() ?? '';
       if (!url || !title) {
@@ -123,6 +149,7 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config) {
           external_id: job.externalId,
           posted_at: normalizePostedAt(job.postedAt),
           status: 'new',
+          match_score: score,
           user_id: userId,
         });
         seen.add(url);
