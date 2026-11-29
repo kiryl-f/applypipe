@@ -14,6 +14,9 @@ export interface JobInput {
   external_id?: string;
   posted_at?: string;
   status?: JobStatus;
+  match_score?: number;
+  notes?: string;
+  applied_at?: string | null;
   user_id?: number | null;
 }
 
@@ -35,6 +38,9 @@ export interface JobDto {
   externalId: string | null;
   postedAt: string | null;
   status: JobStatus;
+  matchScore: number;
+  notes: string;
+  appliedAt: string | null;
 }
 
 export interface JobFacets {
@@ -83,6 +89,9 @@ interface JobRow {
   external_id: string | null;
   posted_at: string | null;
   status: string | null;
+  match_score: number | null;
+  notes: string | null;
+  applied_at: string | null;
   user_id: number | null;
 }
 
@@ -104,6 +113,9 @@ function toDto(row: JobRow): JobDto {
     externalId: row.external_id,
     postedAt: row.posted_at,
     status: isJobStatus(row.status) ? row.status : 'new',
+    matchScore: Number.isFinite(Number(row.match_score)) ? Number(row.match_score) : 0,
+    notes: row.notes ?? '',
+    appliedAt: row.applied_at,
   };
 }
 
@@ -177,6 +189,9 @@ export interface JobService {
   findByUrl(url: string): Promise<JobRecord | null>;
   updateCoverLetter(id: number, userId: number, coverLetter: string): Promise<boolean>;
   updateStatus(id: number, userId: number, status: JobStatus): Promise<boolean>;
+  updateDescription(id: number, userId: number, description: string): Promise<boolean>;
+  updateNotes(id: number, userId: number, notes: string): Promise<boolean>;
+  deleteJob(id: number, userId: number): Promise<boolean>;
 }
 
 async function distinctValues(
@@ -201,8 +216,8 @@ export function createJobService(db: sqlite3.Database): JobService {
       const result = await run(
         db,
         `INSERT INTO jobs (
-           title, company, url, description, cover_letter, location, source, external_id, posted_at, status, user_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           title, company, url, description, cover_letter, location, source, external_id, posted_at, status, match_score, user_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           jobData.title,
           jobData.company || null,
@@ -214,6 +229,7 @@ export function createJobService(db: sqlite3.Database): JobService {
           jobData.external_id || null,
           jobData.posted_at || null,
           jobData.status || 'new',
+          typeof jobData.match_score === 'number' && Number.isFinite(jobData.match_score) ? jobData.match_score : 0,
           jobData.user_id ?? null,
         ]
       );
@@ -240,7 +256,10 @@ export function createJobService(db: sqlite3.Database): JobService {
         db,
         `SELECT * FROM jobs
          WHERE ${where.sql}
-         ORDER BY datetime(COALESCE(posted_at, created_at)) DESC, id DESC
+         ORDER BY
+           CASE WHEN status = 'new' THEN COALESCE(match_score, 0) ELSE -1 END DESC,
+           datetime(COALESCE(posted_at, created_at)) DESC,
+           id DESC
          LIMIT ?`,
         [...where.params, LIST_CAP]
       );
@@ -288,11 +307,36 @@ export function createJobService(db: sqlite3.Database): JobService {
     },
 
     updateStatus: async (id: number, userId: number, status: JobStatus): Promise<boolean> => {
-      const result = await run(db, `UPDATE jobs SET status = ? WHERE id = ? AND user_id = ?`, [
-        status,
+      const result = await run(
+        db,
+        `UPDATE jobs
+         SET status = ?,
+             applied_at = CASE
+               WHEN ? = 'applied' THEN COALESCE(applied_at, datetime('now'))
+               ELSE applied_at
+             END
+         WHERE id = ? AND user_id = ?`,
+        [status, status, id, userId]
+      );
+      return result.changes > 0;
+    },
+
+    updateDescription: async (id: number, userId: number, description: string): Promise<boolean> => {
+      const result = await run(db, `UPDATE jobs SET description = ? WHERE id = ? AND user_id = ?`, [
+        description,
         id,
         userId,
       ]);
+      return result.changes > 0;
+    },
+
+    updateNotes: async (id: number, userId: number, notes: string): Promise<boolean> => {
+      const result = await run(db, `UPDATE jobs SET notes = ? WHERE id = ? AND user_id = ?`, [notes, id, userId]);
+      return result.changes > 0;
+    },
+
+    deleteJob: async (id: number, userId: number): Promise<boolean> => {
+      const result = await run(db, `DELETE FROM jobs WHERE id = ? AND user_id = ?`, [id, userId]);
       return result.changes > 0;
     },
   };

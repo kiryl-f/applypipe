@@ -17,8 +17,12 @@ function migrate(db: sqlite3.Database): void {
     `ALTER TABLE jobs ADD COLUMN external_id TEXT`,
     `ALTER TABLE jobs ADD COLUMN posted_at TEXT`,
     `ALTER TABLE jobs ADD COLUMN status TEXT NOT NULL DEFAULT 'new'`,
+    `ALTER TABLE jobs ADD COLUMN match_score INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE jobs ADD COLUMN notes TEXT NOT NULL DEFAULT ''`,
+    `ALTER TABLE jobs ADD COLUMN applied_at TEXT`,
     `ALTER TABLE job_queue ADD COLUMN user_id INTEGER`,
     `ALTER TABLE job_queue ADD COLUMN result_json TEXT`,
+    `ALTER TABLE profiles ADD COLUMN search_cadence TEXT NOT NULL DEFAULT 'off'`,
   ];
 
   for (const statement of statements) {
@@ -35,7 +39,6 @@ function migrate(db: sqlite3.Database): void {
   db.run(`CREATE INDEX IF NOT EXISTS idx_jobs_user_status ON jobs(user_id, status)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_queue_user_status ON job_queue(user_id, status)`);
-  db.run(`CREATE INDEX IF NOT EXISTS idx_resume_chunks_user ON resume_chunks(user_id)`);
 }
 
 export function setupDatabase(dbPath: string): sqlite3.Database {
@@ -65,7 +68,10 @@ export function setupDatabase(dbPath: string): sqlite3.Database {
         source TEXT,
         external_id TEXT,
         posted_at TEXT,
-        status TEXT NOT NULL DEFAULT 'new'
+        status TEXT NOT NULL DEFAULT 'new',
+        match_score INTEGER NOT NULL DEFAULT 0,
+        notes TEXT NOT NULL DEFAULT '',
+        applied_at TEXT
       )
     `);
 
@@ -112,6 +118,7 @@ export function setupDatabase(dbPath: string): sqlite3.Database {
         resume TEXT NOT NULL DEFAULT '',
         keywords TEXT NOT NULL DEFAULT '[]',
         locations TEXT NOT NULL DEFAULT '[]',
+        search_cadence TEXT NOT NULL DEFAULT 'off',
         updated_at TEXT NOT NULL DEFAULT (datetime('now')),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       )
@@ -128,45 +135,6 @@ export function setupDatabase(dbPath: string): sqlite3.Database {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         UNIQUE (user_id, source, board_token),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-      )
-    `);
-
-    // profiles.user_id is the profile primary key, so profile_id stores that same id.
-    db.run(`
-      CREATE TABLE IF NOT EXISTS resume_chunks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        profile_id INTEGER NOT NULL,
-        kind TEXT NOT NULL,
-        body TEXT NOT NULL,
-        embedding BLOB NOT NULL,
-        dim INTEGER NOT NULL,
-        model TEXT NOT NULL,
-        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-        FOREIGN KEY (profile_id) REFERENCES profiles(user_id) ON DELETE CASCADE
-      )
-    `);
-
-    db.run(`
-      CREATE TABLE IF NOT EXISTS job_vectors (
-        job_id INTEGER PRIMARY KEY,
-        embedding BLOB NOT NULL,
-        dim INTEGER NOT NULL,
-        model TEXT NOT NULL,
-        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-        FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
-      )
-    `);
-
-    db.run(`
-      CREATE TABLE IF NOT EXISTS letter_vectors (
-        job_id INTEGER PRIMARY KEY,
-        embedding BLOB NOT NULL,
-        dim INTEGER NOT NULL,
-        model TEXT NOT NULL,
-        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-        FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
       )
     `);
 

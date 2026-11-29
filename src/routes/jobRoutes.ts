@@ -7,6 +7,7 @@ import { QueueService } from '../services/queueService';
 const TITLE_MAX = 200;
 const URL_MAX = 2000;
 const TEXT_MAX = 50_000;
+const NOTES_MAX = 10_000;
 
 function routeParam(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value[0] ?? '';
@@ -235,7 +236,12 @@ export function createJobRoutes(
   router.patch('/:id', async (req, res) => {
     const userId = sessionUserId(req);
     const id = routeId(req.params.id);
-    const body = (req.body ?? {}) as { coverLetter?: unknown; status?: unknown };
+    const body = (req.body ?? {}) as {
+      coverLetter?: unknown;
+      status?: unknown;
+      description?: unknown;
+      notes?: unknown;
+    };
 
     if (!Number.isInteger(id) || id <= 0) {
       res.status(400).json({ error: 'Invalid job ID' });
@@ -249,11 +255,32 @@ export function createJobRoutes(
       res.status(400).json({ error: 'Cover letter is too long.' });
       return;
     }
+    if (body.description !== undefined && typeof body.description !== 'string') {
+      res.status(400).json({ error: 'description must be a string' });
+      return;
+    }
+    if (body.description !== undefined && body.description.length > TEXT_MAX) {
+      res.status(400).json({ error: 'Description is too long.' });
+      return;
+    }
+    if (body.notes !== undefined && typeof body.notes !== 'string') {
+      res.status(400).json({ error: 'notes must be a string' });
+      return;
+    }
+    if (body.notes !== undefined && body.notes.length > NOTES_MAX) {
+      res.status(400).json({ error: 'Notes are too long.' });
+      return;
+    }
     if (body.status !== undefined && !isJobStatus(body.status)) {
       res.status(400).json({ error: 'status must be new, saved, applied, or passed' });
       return;
     }
-    if (body.coverLetter === undefined && body.status === undefined) {
+    if (
+      body.coverLetter === undefined &&
+      body.status === undefined &&
+      body.description === undefined &&
+      body.notes === undefined
+    ) {
       res.status(400).json({ error: 'Nothing to update' });
       return;
     }
@@ -261,6 +288,20 @@ export function createJobRoutes(
     try {
       if (typeof body.coverLetter === 'string') {
         const updated = await jobService.updateCoverLetter(id, userId, body.coverLetter);
+        if (!updated) {
+          res.status(404).json({ error: 'Job not found' });
+          return;
+        }
+      }
+      if (typeof body.description === 'string') {
+        const updated = await jobService.updateDescription(id, userId, body.description.trim());
+        if (!updated) {
+          res.status(404).json({ error: 'Job not found' });
+          return;
+        }
+      }
+      if (typeof body.notes === 'string') {
+        const updated = await jobService.updateNotes(id, userId, body.notes.trim());
         if (!updated) {
           res.status(404).json({ error: 'Job not found' });
           return;
@@ -281,6 +322,25 @@ export function createJobRoutes(
       res.json({ ok: true, id, coverLetter: job.coverLetter, status: job.status, job });
     } catch (err) {
       res.status(500).json({ error: 'Failed to update job' });
+    }
+  });
+
+  router.delete('/:id', async (req, res) => {
+    const userId = sessionUserId(req);
+    const id = routeId(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid job ID' });
+      return;
+    }
+    try {
+      const removed = await jobService.deleteJob(id, userId);
+      if (!removed) {
+        res.status(404).json({ error: 'Job not found' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to delete job' });
     }
   });
 
