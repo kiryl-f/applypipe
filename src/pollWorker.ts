@@ -6,6 +6,7 @@ import { createJobService } from './services/jobService';
 import { createProfileService } from './services/profileService';
 import { createAIService } from './services/aiService';
 import { createSearchService } from './services/searchService';
+import { createSearchScheduler } from './services/searchSchedule';
 import { logger } from './utils/logger';
 
 const WORKER_ID = `worker_${Math.random().toString(36).substring(2, 7)}`;
@@ -25,6 +26,7 @@ const jobService = createJobService(db);
 const profileService = createProfileService(db);
 const aiService = createAIService(config);
 const searchService = createSearchService(db, config);
+const searchScheduler = createSearchScheduler(queueService, profileService);
 
 let isRunning = true;
 
@@ -122,6 +124,7 @@ async function pollQueue(): Promise<void> {
 
   while (isRunning) {
     try {
+      await searchScheduler.enqueueDue();
       const item = await queueService.leaseNextJob(WORKER_ID);
       if (!item) {
         await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));

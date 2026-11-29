@@ -48,6 +48,7 @@ export interface QueueService {
   completeJob(queueId: number, result?: unknown): Promise<void>;
   failJob(queueId: number, errorMessage: string, maxAttempts?: number): Promise<void>;
   getQueueSummary(userId: number): Promise<QueueSummary>;
+  latestTaskCreatedAt(userId: number, type: string): Promise<string | null>;
 }
 
 interface ActiveRow {
@@ -272,6 +273,19 @@ export function createQueueService(db: sqlite3.Database): QueueService {
         tasks,
         lastSearch: lastRow ? parseSearchResult(lastRow.result_json, lastRow.created_at) : null,
       };
+    },
+
+    latestTaskCreatedAt: async (userId: number, type: string): Promise<string | null> => {
+      const row = await get<{ created_at: string }>(
+        db,
+        `SELECT created_at
+         FROM job_queue
+         WHERE user_id = ? AND json_extract(job_data, '$.type') = ?
+         ORDER BY id DESC
+         LIMIT 1`,
+        [userId, type]
+      );
+      return row?.created_at ?? null;
     },
   };
 }

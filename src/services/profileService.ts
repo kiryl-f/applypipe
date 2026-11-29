@@ -13,6 +13,8 @@ export class ProfileValidationError extends Error {
   }
 }
 
+export type SearchCadence = 'off' | 'daily';
+
 export interface BoardRecord {
   id: number;
   source: BoardSource;
@@ -26,6 +28,7 @@ export interface ProfileRecord {
   keywords: string[];
   locations: string[];
   boards: BoardRecord[];
+  searchCadence: SearchCadence;
   configured: boolean;
 }
 
@@ -34,12 +37,23 @@ export interface ProfileInput {
   keywords?: unknown;
   locations?: unknown;
   boards?: unknown;
+  searchCadence?: unknown;
 }
 
 interface ProfileRow {
   resume: string;
   keywords: string;
   locations: string;
+  search_cadence: string | null;
+}
+
+function readCadence(value: string | null | undefined): SearchCadence {
+  return value === 'daily' ? 'daily' : 'off';
+}
+
+function parseCadence(value: unknown): SearchCadence {
+  if (value === 'off' || value === 'daily') return value;
+  throw new ProfileValidationError('Search cadence must be off or daily');
 }
 
 interface BoardRow {
@@ -171,6 +185,7 @@ async function loadBoards(db: sqlite3.Database, userId: number): Promise<BoardRe
 export interface ProfileService {
   getProfile(userId: number): Promise<ProfileRecord>;
   saveProfile(userId: number, input: ProfileInput): Promise<ProfileRecord>;
+  listDailyUserIds(): Promise<number[]>;
 }
 
 export function createProfileService(db: sqlite3.Database): ProfileService {
@@ -178,18 +193,19 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
     getProfile: async (userId: number): Promise<ProfileRecord> => {
       const row = await get<ProfileRow>(
         db,
-        `SELECT resume, keywords, locations FROM profiles WHERE user_id = ?`,
+        `SELECT resume, keywords, locations, search_cadence FROM profiles WHERE user_id = ?`,
         [userId]
       );
       const boards = await loadBoards(db, userId);
       if (!row) {
-        return { resume: '', keywords: [], locations: [], boards, configured: false };
+        return { resume: '', keywords: [], locations: [], boards, searchCadence: 'off', configured: false };
       }
       return {
         resume: row.resume ?? '',
         keywords: parseStringArray(row.keywords),
         locations: parseStringArray(row.locations),
         boards,
+        searchCadence: readCadence(row.search_cadence),
         configured: true,
       };
     },
@@ -197,7 +213,7 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
     saveProfile: async (userId: number, input: ProfileInput): Promise<ProfileRecord> => {
       const current = await get<ProfileRow>(
         db,
-        `SELECT resume, keywords, locations FROM profiles WHERE user_id = ?`,
+        `SELECT resume, keywords, locations, search_cadence FROM profiles WHERE user_id = ?`,
         [userId]
       );
 
@@ -219,19 +235,22 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
           ? asStringList(input.locations, 'locations', 8)
           : parseStringArray(current?.locations);
       const boards = input.boards !== undefined ? parseBoards(input.boards) : null;
+      const searchCadence =
+        input.searchCadence !== undefined ? parseCadence(input.searchCadence) : readCadence(current?.search_cadence);
 
       await run(db, 'BEGIN');
       try {
         await run(
           db,
-          `INSERT INTO profiles (user_id, resume, keywords, locations, updated_at)
-           VALUES (?, ?, ?, ?, datetime('now'))
+          `INSERT INTO profiles (user_id, resume, keywords, locations, search_cadence, updated_at)
+           VALUES (?, ?, ?, ?, ?, datetime('now'))
            ON CONFLICT(user_id) DO UPDATE SET
              resume = excluded.resume,
              keywords = excluded.keywords,
              locations = excluded.locations,
+             search_cadence = excluded.search_cadence,
              updated_at = datetime('now')`,
-          [userId, resume, JSON.stringify(keywords), JSON.stringify(locations)]
+          [userId, resume, JSON.stringify(keywords), JSON.stringify(locations), searchCadence]
         );
 
         if (boards) {
@@ -253,6 +272,14 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
       }
 
       return createProfileService(db).getProfile(userId);
+    },
+
+    listDailyUserIds: async (): Promise<number[]> => {
+      const rows = await all<{ user_id: number }>(
+        db,
+        `SELECT user_id FROM profiles WHERE search_cadence = 'daily' ORDER BY user_id`
+      );
+      return rows.map((row) => row.user_id);
     },
   };
 }
