@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Job, QueueSummary } from '../lib/api';
   import RunSearchCard from './RunSearchCard.svelte';
+  import SearchRunDetails from './SearchRunDetails.svelte';
   import QueueStrip from './QueueStrip.svelte';
 
   interface Props {
@@ -22,6 +23,7 @@
     <p class="jobs-header__lead">Search company boards, then work the list.</p>
   </div>
   <RunSearchCard variant="hero" {lastSearch} {searching} {onsearching} />
+  <SearchRunDetails run={lastSearch} {searching} />
   <QueueStrip variant="banner" {summary} {notice} {error} {jobs} />
 </header>
 
