@@ -25,6 +25,19 @@ export interface Job {
   matchReasons: MatchReasons | null;
   notes: string;
   appliedAt: string | null;
+  fit: JobFit | null;
+  fitState: FitState;
+}
+
+export type FitVerdict = 'strong' | 'possible' | 'weak';
+export type FitState = 'none' | 'pending' | 'done' | 'failed';
+
+export interface JobFit {
+  verdict: FitVerdict;
+  summary: string;
+  strengths: string[];
+  gaps: string[];
+  checkedAt: string;
 }
 
 export interface MatchReasons {
@@ -56,6 +69,7 @@ export interface JobQuery {
   status?: string;
   hasLetter?: string;
   postedWithinDays?: number;
+  fit?: 'strong' | 'possible' | 'weak' | 'unchecked';
 }
 
 export interface JobEnqueueInput {
@@ -85,6 +99,13 @@ export interface Profile {
   boards: BoardInput[];
   searchCadence: SearchCadence;
   configured: boolean;
+  aiAvailable: boolean;
+  suggested: ProfileSuggestions | null;
+}
+
+export interface ProfileSuggestions {
+  titleTerms: string[];
+  skills: string[];
 }
 
 export interface SourceSummary {
@@ -200,6 +221,28 @@ function normalizeJob(raw: unknown): Job {
     matchReasons: normalizeMatchReasons(record.match_reasons ?? record.matchReasons),
     notes: readString(record.notes) ?? '',
     appliedAt: readString(record.applied_at) ?? readString(record.appliedAt),
+    fit: normalizeFit(record.fit),
+    fitState: normalizeFitState(record.fitState, record.fit),
+  };
+}
+
+function normalizeFitState(value: unknown, fit: unknown): FitState {
+  if (value === 'none' || value === 'pending' || value === 'done' || value === 'failed') return value;
+  return fit ? 'done' : 'none';
+}
+
+function normalizeFit(raw: unknown): JobFit | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  if (record.verdict !== 'strong' && record.verdict !== 'possible' && record.verdict !== 'weak') return null;
+  const summary = readString(record.summary)?.trim() ?? '';
+  if (!summary) return null;
+  return {
+    verdict: record.verdict,
+    summary,
+    strengths: readStringList(record.strengths),
+    gaps: readStringList(record.gaps),
+    checkedAt: readString(record.checkedAt) ?? readString(record.checked_at) ?? '',
   };
 }
 
@@ -443,7 +486,18 @@ function normalizeProfile(
     }),
     searchCadence: record.searchCadence === 'daily' ? 'daily' : 'off',
     configured: record.configured === true,
+    aiAvailable: record.aiAvailable === true,
+    suggested: normalizeSuggested(record.suggested),
   };
+}
+
+function normalizeSuggested(raw: unknown): ProfileSuggestions | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const titleTerms = readStringList(record.titleTerms);
+  const skills = readStringList(record.skills);
+  if (titleTerms.length === 0 && skills.length === 0) return null;
+  return { titleTerms, skills };
 }
 
 export async function fetchQueueSummary(): Promise<QueueSummary> {
@@ -514,7 +568,21 @@ export async function fetchProfile(): Promise<Profile> {
   }
 }
 
-export async function saveProfile(profile: Omit<Profile, 'configured'>): Promise<Profile> {
+export async function uploadResume(body: ArrayBuffer, contentType: 'application/pdf' | 'text/plain'): Promise<Profile> {
+  try {
+    const { data } = await client.post<{ profile?: unknown }>('/profile/resume', body, {
+      headers: { 'Content-Type': contentType },
+      transformRequest: [(payload) => payload],
+    });
+    return normalizeProfile(data.profile);
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to read the CV file'));
+  }
+}
+
+export async function saveProfile(
+  profile: Omit<Profile, 'configured' | 'aiAvailable' | 'suggested'>
+): Promise<Profile> {
   try {
     const { data } = await client.put<{ profile?: unknown }>('/profile', {
       ...profile,

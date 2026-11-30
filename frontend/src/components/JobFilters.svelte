@@ -4,6 +4,7 @@
   interface Props {
     query: string;
     status: string;
+    fit: string;
     hasLetter: string;
     company: string;
     location: string;
@@ -27,6 +28,7 @@
   let {
     query = $bindable(),
     status = $bindable(),
+    fit = $bindable(),
     hasLetter = $bindable(),
     company = $bindable(),
     location = $bindable(),
@@ -68,6 +70,17 @@
     <option value="applied">Applied</option>
     <option value="passed">Passed</option>
     <option value="all">All</option>
+  </select>
+</label>
+
+<label class="filter filter--status">
+  <span>Fit</span>
+  <select class="control" bind:value={fit} onchange={onfilterchange}>
+    <option value="any">Any fit</option>
+    <option value="strong">Strong</option>
+    <option value="possible">Possible</option>
+    <option value="weak">Weak</option>
+    <option value="unchecked">Not checked</option>
   </select>
 </label>
 

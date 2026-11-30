@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Job } from '../lib/api';
-  import { formatMatchReason, statusLabel } from '../lib/searchPresentation';
+  import { fitLabel, formatMatchReason, statusLabel } from '../lib/searchPresentation';
 
   interface Props {
     job: Job;
@@ -35,6 +35,12 @@
     <span class="jobitem__company">{place}</span>
     {#if showWriting}
       <span class="jobitem__reason">Writing cover letter…</span>
+    {:else if job.fitState === 'pending'}
+      <span class="jobitem__reason jobitem__reason--pending">Checking fit…</span>
+    {:else if job.fit}
+      <span class="jobitem__reason" class:jobitem__reason--weak={job.fit.verdict === 'weak'}>
+        {fitLabel(job.fit.verdict)} · {job.fit.summary}
+      </span>
     {:else if reason}
       <span class="jobitem__reason">{reason}</span>
     {/if}
@@ -80,7 +86,7 @@
     width: 100%;
     text-align: left;
     font: inherit;
-    padding: 8px 12px 8px 9px;
+    padding: 8px 120px 8px 9px;
     border: none;
     border-radius: 0;
     background: transparent;
@@ -107,6 +113,7 @@
     font-weight: 600;
     color: var(--ink);
     line-height: 1.25;
+    overflow-wrap: anywhere;
   }
 
   .jobitem__new {
@@ -143,6 +150,16 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .jobitem__reason--pending {
+    font-weight: 400;
+    color: var(--ink-muted);
+  }
+
+  .jobitem__reason--weak {
+    font-weight: 400;
+    color: var(--ink-faint);
   }
 
   .jobitem__actions {
@@ -190,9 +207,4 @@
     }
   }
 
-  @media (max-width: 800px) {
-    .jobitem__open {
-      padding-right: 112px;
-    }
-  }
 </style>

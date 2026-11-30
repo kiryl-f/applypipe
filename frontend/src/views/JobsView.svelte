@@ -46,6 +46,7 @@
   let location = $state('ALL');
   let source = $state('ALL');
   let status = $state('active');
+  let fit = $state('any');
   let hasLetter = $state('any');
   let postedWithin = $state('any');
   let queryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -88,6 +89,7 @@
       location !== 'ALL' ||
       source !== 'ALL' ||
       status !== 'active' ||
+      fit !== 'any' ||
       hasLetter !== 'any' ||
       postedWithin !== 'any'
   );
@@ -107,6 +109,7 @@
     let count = 0;
     if (query.trim()) count += 1;
     if (status !== 'active') count += 1;
+    if (fit !== 'any') count += 1;
     if (hasLetter !== 'any') count += 1;
     if (postedWithin !== 'any') count += 1;
     if (location !== 'ALL') count += 1;
@@ -152,6 +155,7 @@
     if (location !== 'ALL') params.location = location;
     if (source !== 'ALL') params.source = source;
     if (status !== 'all') params.status = status;
+    if (fit !== 'any') params.fit = fit as JobQuery['fit'];
     if (hasLetter !== 'any') params.hasLetter = hasLetter;
     if (postedWithin !== 'any') params.postedWithinDays = Number(postedWithin);
     return params;
@@ -270,6 +274,10 @@
   function jobMatches(job: Job): boolean {
     if (status === 'active' && job.status === 'passed') return false;
     if (status !== 'active' && status !== 'all' && job.status !== status) return false;
+    if (fit === 'strong' || fit === 'possible' || fit === 'weak') {
+      if (job.fit?.verdict !== fit) return false;
+    }
+    if (fit === 'unchecked' && job.fit) return false;
     const has = Boolean((job.coverLetter ?? '').trim());
     if (hasLetter === 'yes' && !has) return false;
     if (hasLetter === 'no' && has) return false;
@@ -339,6 +347,7 @@
     location = 'ALL';
     source = 'ALL';
     status = 'active';
+    fit = 'any';
     hasLetter = 'any';
     postedWithin = 'any';
     void loadJobs({ silent: true });
@@ -467,6 +476,7 @@
       <JobFilters
         bind:query
         bind:status
+        bind:fit
         bind:hasLetter
         bind:company
         bind:location

@@ -1,6 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fetchProfile, saveProfile, type BoardInput, type Profile, type SearchCadence } from '../lib/api';
+  import {
+    fetchProfile,
+    saveProfile,
+    uploadResume,
+    type BoardInput,
+    type Profile,
+    type ProfileSuggestions,
+    type SearchCadence,
+  } from '../lib/api';
   import BoardEditor from './BoardEditor.svelte';
   import LoadingBlock from './LoadingBlock.svelte';
   import InlineFeedback from './InlineFeedback.svelte';
@@ -22,6 +30,9 @@
   let resume = $state('');
   let boards = $state<BoardInput[]>([]);
   let searchCadence = $state<SearchCadence>('off');
+  let aiAvailable = $state(true);
+  let suggested = $state<ProfileSuggestions | null>(null);
+  let uploading = $state(false);
 
   const readiness = $derived.by(() => {
     const hasResume = resume.trim().length > 0;
@@ -64,6 +75,8 @@
     locationsText = profile.locations.join(', ');
     resume = profile.resume;
     searchCadence = profile.searchCadence;
+    aiAvailable = profile.aiAvailable;
+    suggested = profile.suggested;
     if (profile.boards.length > 0) {
       boards = profile.boards.map((board) => ({ ...board }));
     } else if (profile.configured) {
@@ -73,7 +86,7 @@
     }
   }
 
-  function payload(): Omit<Profile, 'configured'> {
+  function payload(): Omit<Profile, 'configured' | 'aiAvailable' | 'suggested'> {
     return {
       resume,
       titleTerms: splitList(titlesText),
@@ -100,7 +113,81 @@
       saving = false;
     }
   }
+
+  function alreadyListed(value: string, current: string): boolean {
+    const key = value.trim().toLowerCase();
+    return splitList(current).some((item) => item.toLowerCase() === key);
+  }
+
+  async function addSuggestion(kind: 'title' | 'skill', value: string): Promise<void> {
+    if (kind === 'title') {
+      if (alreadyListed(value, titlesText)) return;
+      const next = splitList(titlesText);
+      next.push(value);
+      titlesText = next.join(', ');
+    } else {
+      if (alreadyListed(value, skillsText)) return;
+      const next = splitList(skillsText);
+      next.push(value);
+      skillsText = next.join(', ');
+    }
+    await save();
+  }
+
+  async function onUpload(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || uploading || saving) return;
+    const name = file.name.toLowerCase();
+    const isPdf = file.type === 'application/pdf' || name.endsWith('.pdf');
+    const isText = file.type === 'text/plain' || name.endsWith('.txt');
+    if (!isPdf && !isText) {
+      error = 'Upload a PDF or a plain text file.';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      error = 'File must be 5 MB or smaller.';
+      return;
+    }
+    uploading = true;
+    error = null;
+    savedNote = null;
+    try {
+      const profile = await uploadResume(await file.arrayBuffer(), isPdf ? 'application/pdf' : 'text/plain');
+      resume = profile.resume;
+      aiAvailable = profile.aiAvailable;
+      suggested = profile.suggested;
+      savedNote = 'CV text extracted. Correct it here if anything looks wrong.';
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Failed to read the CV file';
+    } finally {
+      uploading = false;
+    }
+  }
 </script>
+
+{#snippet suggestionRow(kind: 'title' | 'skill', items: string[], current: string)}
+  {#if items.some((item) => !alreadyListed(item, current))}
+    <div class="suggest">
+      <p class="suggest__label">Suggested from your CV</p>
+      <div class="suggest__list">
+        {#each items as item (item)}
+          {#if !alreadyListed(item, current)}
+            <button
+              class="btn btn--ghost suggest__add"
+              type="button"
+              disabled={saving || uploading}
+              onclick={() => addSuggestion(kind, item)}
+            >
+              Add {item}
+            </button>
+          {/if}
+        {/each}
+      </div>
+    </div>
+  {/if}
+{/snippet}
 
 <div class="profile-page page-scroll">
   <div class="profile">
@@ -113,16 +200,34 @@
       <SetupSteps {readiness} />
       <section class="form-group" aria-labelledby="resume-heading">
         <h2 id="resume-heading" class="form-group__title">Resume</h2>
-        <p class="form-group__sub">Used when you write a cover letter.</p>
+        {#if !resume.trim()}
+          <p class="form-group__sub">Add a CV to turn on fit checks. Each new and saved role is compared with it automatically.</p>
+        {:else}
+          <p class="form-group__sub">Used for fit checks and cover letters. You can correct the text after an upload.</p>
+        {/if}
+        {#if !aiAvailable}
+          <p class="form-group__sub">Fit checks and cover letters need an OpenRouter key on the server.</p>
+        {/if}
+        <p class="form-group__sub">The CV is sent to OpenRouter.</p>
         <label class="field">
           <textarea
             class="field__input profile__resume"
             bind:value={resume}
             placeholder="Paste your resume text here."
-            disabled={saving}
+            disabled={saving || uploading}
             aria-label="Resume"
           ></textarea>
         </label>
+        <label class="profile__upload">
+          <span class="btn btn--ghost">{uploading ? 'Reading file…' : 'Upload PDF or text'}</span>
+          <input
+            type="file"
+            accept="application/pdf,text/plain,.pdf,.txt"
+            onchange={onUpload}
+            disabled={saving || uploading}
+          />
+        </label>
+        <p class="profile__upload-hint">PDF or plain text, up to 5 MB. A scanned PDF needs to be pasted instead.</p>
       </section>
 
       <section class="form-group" aria-labelledby="search-heading">
@@ -140,6 +245,7 @@
             disabled={saving}
           />
         </label>
+        {@render suggestionRow('title', suggested?.titleTerms ?? [], titlesText)}
 
         <label class="field">
           <span class="field__label">Skills</span>
@@ -152,6 +258,7 @@
             disabled={saving}
           />
         </label>
+        {@render suggestionRow('skill', suggested?.skills ?? [], skillsText)}
 
         <label class="field">
           <span class="field__label">Exclude</span>
@@ -264,6 +371,43 @@
   .profile__adzuna code {
     font-family: var(--font-mono);
     font-size: 12px;
+  }
+
+  .profile__upload {
+    position: relative;
+    display: inline-flex;
+    margin-top: 8px;
+  }
+
+  .profile__upload input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .profile__upload-hint,
+  .suggest__label {
+    margin: 6px 0 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--ink-faint);
+  }
+
+  .suggest {
+    margin-top: 8px;
+  }
+
+  .suggest__list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .suggest__add {
+    font-size: 13px;
   }
 
   @media (max-width: 800px) {

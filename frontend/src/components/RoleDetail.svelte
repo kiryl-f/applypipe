@@ -8,7 +8,7 @@
     type Job,
     type JobStatus,
   } from '../lib/api';
-  import { formatMatchReason, formatWhen, sourceLabel, statusLabel } from '../lib/searchPresentation';
+  import { fitLabel, formatMatchReason, formatWhen, sourceLabel, statusLabel } from '../lib/searchPresentation';
   import InlineFeedback from './InlineFeedback.svelte';
 
   interface Props {
@@ -267,6 +267,34 @@
 
   <header class="detail__head">
     <h1 class="detail__title">{job.title}</h1>
+    {#if job.fitState === 'pending'}
+      <p class="fit__pending">Checking fit…</p>
+    {:else if job.fitState === 'failed'}
+      <p class="fit__failed">Fit check failed.</p>
+    {:else if job.fit}
+      <section class="fit" class:fit--weak={job.fit.verdict === 'weak'} aria-label="CV fit">
+        <p class="fit__summary">
+          <span class="fit__label">{fitLabel(job.fit.verdict)}</span>
+          {job.fit.summary}
+        </p>
+        {#if job.fit.strengths.length > 0}
+          <h2 class="fit__heading">Matches your CV</h2>
+          <ul class="fit__list">
+            {#each job.fit.strengths as item, index (index)}
+              <li>{item}</li>
+            {/each}
+          </ul>
+        {/if}
+        {#if job.fit.gaps.length > 0}
+          <h2 class="fit__heading">Not shown in your CV</h2>
+          <ul class="fit__list">
+            {#each job.fit.gaps as item, index (`gap-${index}`)}
+              <li>{item}</li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
     <p class="detail__sub">
       <span>{job.company ?? 'Unknown company'}</span>
       {#if job.location}<span>{job.location}</span>{/if}
@@ -482,6 +510,50 @@
     font-weight: 600;
     letter-spacing: -0.02em;
     line-height: 1.2;
+  }
+
+  .fit {
+    margin-top: 12px;
+  }
+
+  .fit__summary {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--ink);
+  }
+
+  .fit__label {
+    display: inline-block;
+    margin-right: 8px;
+    font-weight: 700;
+  }
+
+  .fit--weak .fit__label,
+  .fit--weak .fit__summary {
+    font-weight: 500;
+    color: var(--ink-muted);
+  }
+
+  .fit__heading {
+    margin: 12px 0 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+
+  .fit__list {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  .fit__pending,
+  .fit__failed {
+    margin: 10px 0 0;
+    font-size: 14px;
+    color: var(--ink-muted);
   }
 
   .detail__sub {

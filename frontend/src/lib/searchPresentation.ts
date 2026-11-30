@@ -1,4 +1,4 @@
-import type { JobStatus, MatchReasons, SearchRun, SourceSummary } from './api';
+import type { FitVerdict, JobStatus, MatchReasons, SearchRun, SourceSummary } from './api';
 
 export interface SearchStatusCopy {
   message: string;
@@ -43,6 +43,12 @@ export function isFromLatestSearch(createdAt: string, searchCreatedAt: string | 
   const search = parseTimestamp(searchCreatedAt);
   if (created === null || search === null) return false;
   return created >= search;
+}
+
+export function fitLabel(verdict: FitVerdict): string {
+  if (verdict === 'strong') return 'Strong fit';
+  if (verdict === 'possible') return 'Possible fit';
+  return 'Weak fit';
 }
 
 export function formatMatchReason(reasons: MatchReasons | null): string | null {

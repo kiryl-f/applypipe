@@ -21,7 +21,7 @@
     {
       title: 'Resume',
       done: readiness.hasResume,
-      detail: 'Used when you write cover letters.',
+      detail: 'Turns on fit checks and cover letters.',
     },
     {
       title: 'Job titles',
