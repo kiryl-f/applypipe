@@ -18,10 +18,13 @@ export interface QueueTask {
 
 export interface SearchSourceSummary {
   source: string;
+  company: string;
   fetched: number;
-  saved: number;
-  skipped: number;
+  matched: number;
+  added: number;
+  alreadyHad: number;
   errors: number;
+  errorMessage: string | null;
 }
 
 export interface StoredSearchResult {
@@ -80,19 +83,29 @@ function toTask(row: ActiveRow): QueueTask {
   };
 }
 
-function parseSearchResult(raw: string | null, createdAt: string): StoredSearchResult | null {
+function readCount(value: unknown): number {
+  const count = Number(value);
+  return Number.isFinite(count) ? count : 0;
+}
+
+export function parseSearchResult(raw: string | null, createdAt: string): StoredSearchResult | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as { summaries?: unknown; notes?: unknown };
     if (!Array.isArray(parsed.summaries)) return null;
     const summaries = parsed.summaries.map((item) => {
       const row = (item ?? {}) as Record<string, unknown>;
+      const errorRaw = typeof row.errorMessage === 'string' ? row.errorMessage : row.error_message;
+      const errorMessage = typeof errorRaw === 'string' && errorRaw.trim() ? errorRaw.trim() : null;
       return {
         source: typeof row.source === 'string' ? row.source : 'unknown',
-        fetched: Number(row.fetched) || 0,
-        saved: Number(row.saved) || 0,
-        skipped: Number(row.skipped) || 0,
-        errors: Number(row.errors) || 0,
+        company: typeof row.company === 'string' ? row.company : '',
+        fetched: readCount(row.fetched),
+        matched: readCount(row.matched),
+        added: 'added' in row ? readCount(row.added) : readCount(row.saved),
+        alreadyHad: readCount(row.alreadyHad),
+        errors: readCount(row.errors),
+        errorMessage,
       };
     });
     const notes = Array.isArray(parsed.notes)

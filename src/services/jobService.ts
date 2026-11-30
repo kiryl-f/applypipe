@@ -1,5 +1,6 @@
 import sqlite3 from 'sqlite3';
 import { all, get, run } from '../db/query';
+import { MatchReasons } from './searchMatch';
 
 export type JobStatus = 'new' | 'saved' | 'applied' | 'passed';
 
@@ -15,6 +16,7 @@ export interface JobInput {
   posted_at?: string;
   status?: JobStatus;
   match_score?: number;
+  match_reasons?: string | null;
   notes?: string;
   applied_at?: string | null;
   user_id?: number | null;
@@ -39,6 +41,7 @@ export interface JobDto {
   postedAt: string | null;
   status: JobStatus;
   matchScore: number;
+  matchReasons: MatchReasons | null;
   notes: string;
   appliedAt: string | null;
 }
@@ -90,6 +93,7 @@ interface JobRow {
   posted_at: string | null;
   status: string | null;
   match_score: number | null;
+  match_reasons: string | null;
   notes: string | null;
   applied_at: string | null;
   user_id: number | null;
@@ -97,6 +101,25 @@ interface JobRow {
 
 export function isJobStatus(value: unknown): value is JobStatus {
   return value === 'new' || value === 'saved' || value === 'applied' || value === 'passed';
+}
+
+function parseMatchReasons(raw: string | null): MatchReasons | null {
+  if (!raw?.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const skills = Array.isArray(record.skills)
+      ? record.skills.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [];
+    return {
+      titleTerm: typeof record.titleTerm === 'string' && record.titleTerm.trim() ? record.titleTerm : null,
+      skills,
+      location: typeof record.location === 'string' && record.location.trim() ? record.location : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function toDto(row: JobRow): JobDto {
@@ -114,6 +137,7 @@ function toDto(row: JobRow): JobDto {
     postedAt: row.posted_at,
     status: isJobStatus(row.status) ? row.status : 'new',
     matchScore: Number.isFinite(Number(row.match_score)) ? Number(row.match_score) : 0,
+    matchReasons: parseMatchReasons(row.match_reasons),
     notes: row.notes ?? '',
     appliedAt: row.applied_at,
   };
@@ -185,6 +209,7 @@ export interface JobService {
   listJobs(filters: JobListFilters): Promise<JobListResult>;
   listFacets(filters: JobListFilters): Promise<JobFacets>;
   listUrls(): Promise<string[]>;
+  listDismissedUrls(userId: number): Promise<string[]>;
   getById(id: number, userId: number): Promise<JobDto | null>;
   findByUrl(url: string): Promise<JobRecord | null>;
   updateCoverLetter(id: number, userId: number, coverLetter: string): Promise<boolean>;
@@ -216,8 +241,8 @@ export function createJobService(db: sqlite3.Database): JobService {
       const result = await run(
         db,
         `INSERT INTO jobs (
-           title, company, url, description, cover_letter, location, source, external_id, posted_at, status, match_score, user_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           title, company, url, description, cover_letter, location, source, external_id, posted_at, status, match_score, match_reasons, user_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           jobData.title,
           jobData.company || null,
@@ -230,6 +255,7 @@ export function createJobService(db: sqlite3.Database): JobService {
           jobData.posted_at || null,
           jobData.status || 'new',
           typeof jobData.match_score === 'number' && Number.isFinite(jobData.match_score) ? jobData.match_score : 0,
+          jobData.match_reasons ?? null,
           jobData.user_id ?? null,
         ]
       );
@@ -287,6 +313,11 @@ export function createJobService(db: sqlite3.Database): JobService {
       return rows.map((row) => row.url);
     },
 
+    listDismissedUrls: async (userId: number): Promise<string[]> => {
+      const rows = await all<{ url: string }>(db, `SELECT url FROM dismissed_urls WHERE user_id = ?`, [userId]);
+      return rows.map((row) => row.url);
+    },
+
     getById: async (id: number, userId: number): Promise<JobDto | null> => {
       const row = await get<JobRow>(db, `SELECT * FROM jobs WHERE id = ? AND user_id = ?`, [id, userId]);
       return row ? toDto(row) : null;
@@ -336,8 +367,27 @@ export function createJobService(db: sqlite3.Database): JobService {
     },
 
     deleteJob: async (id: number, userId: number): Promise<boolean> => {
-      const result = await run(db, `DELETE FROM jobs WHERE id = ? AND user_id = ?`, [id, userId]);
-      return result.changes > 0;
+      const existing = await get<{ url: string; source: string | null }>(
+        db,
+        `SELECT url, source FROM jobs WHERE id = ? AND user_id = ?`,
+        [id, userId]
+      );
+      if (!existing) return false;
+
+      const source = (existing.source ?? '').trim().toLowerCase();
+      const url = existing.url.trim();
+      await run(db, 'BEGIN');
+      try {
+        if (source && source !== 'manual' && url) {
+          await run(db, `INSERT OR IGNORE INTO dismissed_urls (user_id, url) VALUES (?, ?)`, [userId, url]);
+        }
+        const result = await run(db, `DELETE FROM jobs WHERE id = ? AND user_id = ?`, [id, userId]);
+        await run(db, 'COMMIT');
+        return result.changes > 0;
+      } catch (err) {
+        await run(db, 'ROLLBACK').catch(() => undefined);
+        throw err;
+      }
     },
   };
 }

@@ -1,5 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
-import { stripHtml } from '../html.js';
+import { cleanLocation, stripHtml } from '../html.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
 
 interface LeverPosting {
@@ -11,6 +11,7 @@ interface LeverPosting {
   createdAt?: number;
   categories?: {
     location?: string;
+    department?: string;
   };
 }
 
@@ -35,6 +36,7 @@ export function createLeverScraper(config: LeverScraperOptions): JobScraper {
 
   return {
     name: `lever:${site}`,
+    company: companyName,
 
     async scrape(options: ScrapeOptions = {}): Promise<ScrapedJob[]> {
       const res = await client.get<LeverPosting[] | { error?: string }>(endpoint, {
@@ -54,27 +56,19 @@ export function createLeverScraper(config: LeverScraperOptions): JobScraper {
       }
 
       const rawJobs = Array.isArray(res.data) ? res.data : [];
-      const normalizedKeywords = (options.keywords ?? [])
-        .map((keyword) => keyword.toLowerCase().trim())
-        .filter(Boolean);
       const results: ScrapedJob[] = [];
 
       for (const item of rawJobs) {
         if (!item.text || !item.hostedUrl) continue;
-        const title = item.text.trim();
         const description = (item.descriptionPlain || (item.description ? stripHtml(item.description) : '')).trim();
 
-        if (normalizedKeywords.length > 0) {
-          const haystack = `${title} ${description}`.toLowerCase();
-          if (!normalizedKeywords.some((keyword) => haystack.includes(keyword))) continue;
-        }
-
         results.push({
-          title,
+          title: item.text.trim(),
           company: companyName,
           url: item.hostedUrl.trim(),
           description,
-          location: item.categories?.location?.trim() || undefined,
+          location: cleanLocation(item.categories?.location),
+          department: item.categories?.department?.trim() || undefined,
           externalId: item.id,
           postedAt: postedAtFromLever(item.createdAt),
         });

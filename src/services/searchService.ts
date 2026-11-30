@@ -1,5 +1,7 @@
 import sqlite3 from 'sqlite3';
 import { Config } from '../config';
+import { isUniqueConstraint } from '../db/errors';
+import { cleanLocation } from '../scraper/html';
 import { createAdzunaScraper } from '../scraper/sources/adzunaScraper';
 import { createAshbyScraper } from '../scraper/sources/ashbyScraper';
 import { createGreenhouseScraper } from '../scraper/sources/greenhouseScraper';
@@ -9,6 +11,7 @@ import { logger } from '../utils/logger';
 import { createJobService } from './jobService';
 import { BoardRecord, createProfileService } from './profileService';
 import { SearchSourceSummary } from './queueService';
+import { MatchCriteria, matchJob } from './searchMatch';
 
 const SAVE_CAP = 40;
 
@@ -17,15 +20,16 @@ export interface SearchRunResult {
   notes: string[];
 }
 
+interface RankedJob {
+  job: ScrapedJob;
+  index: number;
+  score: number;
+  reasons: ReturnType<typeof matchJob>['reasons'];
+}
+
 function sourceKind(scraperName: string): string {
   const kind = scraperName.split(':')[0]?.trim();
   return kind || 'manual';
-}
-
-function matchesLocation(job: ScrapedJob, locations: string[]): boolean {
-  if (locations.length === 0) return true;
-  const haystack = `${job.location ?? ''} ${job.title} ${job.description ?? ''}`.toLowerCase();
-  return locations.some((location) => location && haystack.includes(location.toLowerCase()));
 }
 
 function normalizePostedAt(value: string | undefined): string | undefined {
@@ -33,30 +37,6 @@ function normalizePostedAt(value: string | undefined): string | undefined {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return undefined;
   return date.toISOString();
-}
-
-function keywordScore(job: ScrapedJob, keywords: string[]): number {
-  const terms = keywords.map((keyword) => keyword.toLowerCase().trim()).filter(Boolean);
-  if (terms.length === 0) return 0;
-  const haystack = `${job.title} ${job.description ?? ''}`.toLowerCase();
-  let score = 0;
-  for (const term of terms) {
-    if (haystack.includes(term)) score += 1;
-  }
-  return score;
-}
-
-function rankForSave(jobs: ScrapedJob[], keywords: string[]): Array<{ job: ScrapedJob; score: number }> {
-  return jobs
-    .map((job, index) => ({ job, index, score: keywordScore(job, keywords) }))
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .map(({ job, score }) => ({ job, score }));
-}
-
-function isUniqueConstraint(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const code = 'code' in err ? String(err.code) : '';
-  return code === 'SQLITE_CONSTRAINT';
 }
 
 function scraperForBoard(board: BoardRecord): JobScraper | null {
@@ -77,87 +57,95 @@ function clip(message: string): string {
   return clean.length > 180 ? `${clean.slice(0, 177)}...` : clean;
 }
 
+function emptySummary(scraper: JobScraper): SearchSourceSummary {
+  return {
+    source: scraper.name,
+    company: scraper.company,
+    fetched: 0,
+    matched: 0,
+    added: 0,
+    alreadyHad: 0,
+    errors: 0,
+    errorMessage: null,
+  };
+}
+
 export function createSearchService(db: sqlite3.Database, appConfig: Config) {
   const jobs = createJobService(db);
   const profiles = createProfileService(db);
 
   async function collect(
     scraper: JobScraper,
-    keywords: string[],
-    locations: string[],
+    criteria: MatchCriteria,
     userId: number,
     seen: Set<string>,
     notes: string[]
   ): Promise<SearchSourceSummary> {
-    const summary: SearchSourceSummary = {
-      source: scraper.name,
-      fetched: 0,
-      saved: 0,
-      skipped: 0,
-      errors: 0,
-    };
+    const summary = emptySummary(scraper);
 
     let scraped: ScrapedJob[];
     try {
-      scraped = await scraper.scrape({ keywords });
+      scraped = await scraper.scrape();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       summary.errors = 1;
-      notes.push(`${scraper.name} failed: ${clip(message)}`);
+      summary.errorMessage = clip(message);
       logger.error(`Search source failed: ${scraper.name}`, { error: message, userId });
       return summary;
     }
 
     summary.fetched = scraped.length;
-    const located = locations.length > 0 ? scraped.filter((job) => matchesLocation(job, locations)) : scraped;
-    summary.skipped += scraped.length - located.length;
+    const matched: RankedJob[] = [];
+    scraped.forEach((job, index) => {
+      if (!job.url?.trim() || !job.title?.trim()) return;
+      const result = matchJob(job, criteria);
+      if (!result.include) return;
+      matched.push({ job, index, score: result.score, reasons: result.reasons });
+    });
+    summary.matched = matched.length;
 
-    const ranked = rankForSave(located, keywords);
-    const eligible = ranked.filter(({ job }) => job.url?.trim() && job.title?.trim());
-    summary.skipped += ranked.length - eligible.length;
-    const limited = eligible.slice(0, SAVE_CAP);
-    summary.skipped += eligible.length - limited.length;
-    const usingKeywords = keywords.some((keyword) => keyword.trim());
-    if (eligible.length > SAVE_CAP) {
-      notes.push(
-        usingKeywords
-          ? `${scraper.name} matched ${eligible.length} roles; saved the ${SAVE_CAP} strongest matches.`
-          : `${scraper.name} matched ${eligible.length} roles; saved the first ${SAVE_CAP}.`
-      );
+    const ranked = matched.slice().sort((a, b) => b.score - a.score || a.index - b.index);
+    const reserved = new Set(seen);
+    const fresh: RankedJob[] = [];
+    for (const item of ranked) {
+      const url = item.job.url.trim();
+      if (reserved.has(url)) {
+        summary.alreadyHad += 1;
+        continue;
+      }
+      reserved.add(url);
+      fresh.push(item);
     }
 
-    for (const { job, score } of limited) {
-      const url = job.url?.trim() ?? '';
-      const title = job.title?.trim() ?? '';
-      if (!url || !title) {
-        summary.skipped += 1;
-        continue;
-      }
-      if (seen.has(url)) {
-        summary.skipped += 1;
-        continue;
-      }
+    const limited = fresh.slice(0, SAVE_CAP);
+    if (fresh.length > SAVE_CAP) {
+      notes.push(`${summary.company} matched ${fresh.length} new roles; saved the ${SAVE_CAP} strongest.`);
+    }
 
+    for (const { job, score, reasons } of limited) {
+      const url = job.url.trim();
+      const title = job.title.trim();
       try {
         await jobs.saveJob({
           title,
           company: job.company?.trim() || 'Unknown',
           url,
           description: job.description?.trim() || '',
-          location: job.location?.trim() || undefined,
+          location: cleanLocation(job.location),
           source: sourceKind(scraper.name),
           external_id: job.externalId,
           posted_at: normalizePostedAt(job.postedAt),
           status: 'new',
           match_score: score,
+          match_reasons: JSON.stringify(reasons),
           user_id: userId,
         });
         seen.add(url);
-        summary.saved += 1;
+        summary.added += 1;
       } catch (err) {
         if (isUniqueConstraint(err)) {
           seen.add(url);
-          summary.skipped += 1;
+          summary.alreadyHad += 1;
           continue;
         }
         summary.errors += 1;
@@ -172,6 +160,19 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config) {
   async function runForUser(userId: number): Promise<SearchRunResult> {
     const profile = await profiles.getProfile(userId);
     const notes: string[] = [];
+    if (profile.titleTerms.length === 0) {
+      return {
+        summaries: [],
+        notes: ['Add at least one job title in Profile before running a search.'],
+      };
+    }
+
+    const criteria: MatchCriteria = {
+      titleTerms: profile.titleTerms,
+      skills: profile.skills,
+      excludeTerms: profile.excludeTerms,
+      locations: profile.locations,
+    };
     const scrapers: JobScraper[] = [];
 
     for (const board of profile.boards) {
@@ -183,21 +184,22 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config) {
     const adzunaId = appConfig.adzuna.appId.trim();
     const adzunaKey = appConfig.adzuna.appKey.trim();
     if (!adzunaId || !adzunaKey) {
-      notes.push('Adzuna skipped: add ADZUNA_APP_ID and ADZUNA_APP_KEY to search beyond company boards.');
-    } else if (profile.keywords.length === 0) {
-      notes.push('Adzuna skipped: add at least one keyword to search the wider market.');
+      notes.push('Adzuna skipped: add an API key to search beyond company boards.');
     } else {
       scrapers.push(
         createAdzunaScraper({
           appId: adzunaId,
           appKey: adzunaKey,
           country: appConfig.adzuna.country,
-          keywords: profile.keywords,
+          titleTerms: profile.titleTerms,
           locations: profile.locations,
         })
       );
-      if (profile.locations.length > 2 || profile.keywords.length > 4) {
-        notes.push('Adzuna searched the first 4 keywords and the first 2 locations.');
+      const limited: string[] = [];
+      if (profile.titleTerms.length > 4) limited.push('the first 4 job titles');
+      if (profile.locations.length > 2) limited.push('the first 2 locations');
+      if (limited.length > 0) {
+        notes.push(`Adzuna searched ${limited.join(' and ')}.`);
       }
     }
 
@@ -205,14 +207,20 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config) {
       notes.unshift('No sources were searched. Add a company board or an Adzuna API key.');
     }
 
-    const seen = new Set((await jobs.listUrls()).map((url) => url.trim()));
-    const summaries: SearchSourceSummary[] = [];
-    for (const scraper of scrapers) {
-      summaries.push(await collect(scraper, profile.keywords, profile.locations, userId, seen, notes));
+    const [urls, dismissed] = await Promise.all([jobs.listUrls(), jobs.listDismissedUrls(userId)]);
+    const seen = new Set<string>();
+    for (const url of [...urls, ...dismissed]) {
+      const trimmed = url.trim();
+      if (trimmed) seen.add(trimmed);
     }
 
-    const saved = summaries.reduce((count, item) => count + item.saved, 0);
-    logger.info(`Search finished for user ${userId}`, { saved, sources: summaries.length });
+    const summaries: SearchSourceSummary[] = [];
+    for (const scraper of scrapers) {
+      summaries.push(await collect(scraper, criteria, userId, seen, notes));
+    }
+
+    const added = summaries.reduce((count, item) => count + item.added, 0);
+    logger.info(`Search finished for user ${userId}`, { added, sources: summaries.length });
     return { summaries, notes };
   }
 

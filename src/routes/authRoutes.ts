@@ -1,4 +1,5 @@
 import { Router, type CookieOptions, type Request, type Response } from 'express';
+import { isUniqueConstraint } from '../db/errors';
 import { getSessionCookie, SESSION_COOKIE_NAME } from '../middleware/requireAuth.js';
 import type { AuthService } from '../services/authService.js';
 
@@ -27,12 +28,6 @@ export function createAuthRoutes(authService: AuthService, options: AuthRouteOpt
   const USERNAME_MAX = 40;
   const PASSWORD_MIN = 8;
   const PASSWORD_MAX = 200;
-
-  function isUniqueConstraint(err: unknown): boolean {
-    if (!err || typeof err !== 'object') return false;
-    const code = 'code' in err ? String(err.code) : '';
-    return code === 'SQLITE_CONSTRAINT';
-  }
 
   async function startSession(res: Response, user: { id: number; username: string }, status: number): Promise<void> {
     const session = await authService.createSession(user.id);

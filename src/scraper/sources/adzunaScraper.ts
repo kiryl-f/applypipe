@@ -1,5 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
-import { stripHtml } from '../html.js';
+import { cleanLocation, stripHtml } from '../html.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
 
 interface AdzunaJob {
@@ -22,7 +22,7 @@ export interface AdzunaScraperOptions {
   appId: string;
   appKey: string;
   country?: string;
-  keywords: string[];
+  titleTerms: string[];
   locations: string[];
   timeoutMs?: number;
   client?: AxiosInstance;
@@ -34,47 +34,46 @@ function countryCode(value: string | undefined): string {
 }
 
 export function createAdzunaScraper(config: AdzunaScraperOptions): JobScraper {
-  const {
-    appId,
-    appKey,
-    keywords,
-    locations,
-    timeoutMs = 20_000,
-    client = axios,
-  } = config;
+  const { appId, appKey, titleTerms, locations, timeoutMs = 20_000, client = axios } = config;
   const country = countryCode(config.country);
   const endpoint = `https://api.adzuna.com/v1/api/jobs/${country}/search/1`;
 
   return {
     name: 'adzuna',
+    company: 'Adzuna',
 
     async scrape(options: ScrapeOptions = {}): Promise<ScrapedJob[]> {
-      const terms = (options.keywords?.length ? options.keywords : keywords)
-        .map((keyword) => keyword.trim())
+      const terms = titleTerms
+        .map((term) => term.trim())
         .filter(Boolean)
         .slice(0, 4);
       if (terms.length === 0) return [];
 
-      const places = locations.map((place) => place.trim()).filter(Boolean).slice(0, 2);
+      const places = locations
+        .map((place) => place.trim())
+        .filter(Boolean)
+        .slice(0, 2);
       const wheres = places.length > 0 ? places : [undefined];
       const seen = new Set<string>();
       const results: ScrapedJob[] = [];
       let lastError: string | null = null;
       let successes = 0;
 
-      for (const what of terms) {
+      for (const title of terms) {
         for (const where of wheres) {
+          const params: Record<string, string | number> = {
+            app_id: appId,
+            app_key: appKey,
+            results_per_page: 20,
+            title_only: title,
+            'content-type': 'application/json',
+          };
+          if (where) params.where = where;
+
           const res = await client.get<AdzunaResponse>(endpoint, {
             timeout: timeoutMs,
             signal: options.signal,
-            params: {
-              app_id: appId,
-              app_key: appKey,
-              results_per_page: 20,
-              what,
-              where,
-              'content-type': 'application/json',
-            },
+            params,
             headers: {
               Accept: 'application/json',
               'User-Agent': 'ApplyPipe/1.0',
@@ -99,7 +98,7 @@ export function createAdzunaScraper(config: AdzunaScraperOptions): JobScraper {
               company: item.company?.display_name?.trim() || 'Unknown',
               url,
               description: item.description ? stripHtml(item.description) : '',
-              location: item.location?.display_name?.trim() || where,
+              location: cleanLocation(item.location?.display_name) || cleanLocation(where),
               externalId: item.id !== undefined ? String(item.id) : undefined,
               postedAt: item.created,
             });

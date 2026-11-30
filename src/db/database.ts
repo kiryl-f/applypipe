@@ -23,6 +23,9 @@ function migrate(db: sqlite3.Database): void {
     `ALTER TABLE job_queue ADD COLUMN user_id INTEGER`,
     `ALTER TABLE job_queue ADD COLUMN result_json TEXT`,
     `ALTER TABLE profiles ADD COLUMN search_cadence TEXT NOT NULL DEFAULT 'off'`,
+    `ALTER TABLE profiles ADD COLUMN skills TEXT NOT NULL DEFAULT '[]'`,
+    `ALTER TABLE profiles ADD COLUMN exclude_terms TEXT NOT NULL DEFAULT '[]'`,
+    `ALTER TABLE jobs ADD COLUMN match_reasons TEXT`,
   ];
 
   for (const statement of statements) {
@@ -36,6 +39,15 @@ function migrate(db: sqlite3.Database): void {
     `UPDATE jobs SET user_id = (SELECT MIN(id) FROM users)
      WHERE user_id IS NULL AND (SELECT COUNT(*) FROM users) = 1`
   );
+  db.run(`
+    CREATE TABLE IF NOT EXISTS dismissed_urls (
+      user_id INTEGER NOT NULL,
+      url TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, url),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
   db.run(`CREATE INDEX IF NOT EXISTS idx_jobs_user_status ON jobs(user_id, status)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_queue_user_status ON job_queue(user_id, status)`);

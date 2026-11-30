@@ -1,10 +1,11 @@
 import axios, { AxiosInstance } from 'axios';
-import { stripHtml } from '../html.js';
+import { cleanLocation, stripHtml } from '../html.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
 
 interface AshbyJob {
   id?: string;
   title?: string;
+  department?: string;
   location?: string;
   jobUrl?: string;
   publishedAt?: string;
@@ -26,7 +27,7 @@ export interface AshbyScraperOptions {
 }
 
 function readLocation(job: AshbyJob): string | undefined {
-  const location = job.location?.trim() || '';
+  const location = cleanLocation(job.location) ?? '';
   if (job.isRemote && !/remote/i.test(location)) {
     return location ? `${location} · Remote` : 'Remote';
   }
@@ -39,6 +40,7 @@ export function createAshbyScraper(config: AshbyScraperOptions): JobScraper {
 
   return {
     name: `ashby:${boardName}`,
+    company: companyName,
 
     async scrape(options: ScrapeOptions = {}): Promise<ScrapedJob[]> {
       const res = await client.get<AshbyBoardResponse>(endpoint, {
@@ -56,29 +58,21 @@ export function createAshbyScraper(config: AshbyScraperOptions): JobScraper {
       }
 
       const rawJobs = Array.isArray(res.data?.jobs) ? res.data.jobs : [];
-      const normalizedKeywords = (options.keywords ?? [])
-        .map((keyword) => keyword.toLowerCase().trim())
-        .filter(Boolean);
       const results: ScrapedJob[] = [];
 
       for (const item of rawJobs) {
         if (!item.title || !item.jobUrl) continue;
-        const title = item.title.trim();
         const description = (
           item.descriptionPlain || (item.descriptionHtml ? stripHtml(item.descriptionHtml) : '')
         ).trim();
 
-        if (normalizedKeywords.length > 0) {
-          const haystack = `${title} ${description}`.toLowerCase();
-          if (!normalizedKeywords.some((keyword) => haystack.includes(keyword))) continue;
-        }
-
         results.push({
-          title,
+          title: item.title.trim(),
           company: companyName,
           url: item.jobUrl.trim(),
           description,
           location: readLocation(item),
+          department: item.department?.trim() || undefined,
           externalId: item.id,
           postedAt: item.publishedAt,
         });

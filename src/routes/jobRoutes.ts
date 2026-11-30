@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { isUniqueConstraint } from '../db/errors';
 import { sessionUserId } from '../middleware/requireAuth';
 import { isJobStatus, JobDto, JobInput, JobListFilters, JobService, JobStatus } from '../services/jobService';
 import { ProfileService } from '../services/profileService';
@@ -50,12 +51,6 @@ function filtersFromQuery(userId: number, query: Request['query']): JobListFilte
     hasLetter: queryString(query.hasLetter),
     postedWithinDays: postedWithinDays(query.postedWithinDays),
   };
-}
-
-function isUniqueConstraint(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const code = 'code' in err ? String(err.code) : '';
-  return code === 'SQLITE_CONSTRAINT';
 }
 
 async function saveManualJob(

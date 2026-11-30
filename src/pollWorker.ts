@@ -39,7 +39,7 @@ async function handleSearch(queueId: number, userId: number): Promise<void> {
   try {
     const result = await searchService.runForUser(userId);
     await queueService.completeJob(queueId, result);
-    logger.info(`[${WORKER_ID}] Search ${queueId} saved ${result.summaries.reduce((sum, item) => sum + item.saved, 0)} roles`);
+    logger.info(`[${WORKER_ID}] Search ${queueId} saved ${result.summaries.reduce((sum, item) => sum + item.added, 0)} roles`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     logger.error(`[${WORKER_ID}] Search ${queueId} failed: ${message}`);

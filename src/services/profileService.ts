@@ -25,7 +25,9 @@ export interface BoardRecord {
 
 export interface ProfileRecord {
   resume: string;
-  keywords: string[];
+  titleTerms: string[];
+  skills: string[];
+  excludeTerms: string[];
   locations: string[];
   boards: BoardRecord[];
   searchCadence: SearchCadence;
@@ -34,7 +36,11 @@ export interface ProfileRecord {
 
 export interface ProfileInput {
   resume?: unknown;
+  titleTerms?: unknown;
+  /** Older clients send job titles under this name. */
   keywords?: unknown;
+  skills?: unknown;
+  excludeTerms?: unknown;
   locations?: unknown;
   boards?: unknown;
   searchCadence?: unknown;
@@ -43,6 +49,8 @@ export interface ProfileInput {
 interface ProfileRow {
   resume: string;
   keywords: string;
+  skills: string | null;
+  exclude_terms: string | null;
   locations: string;
   search_cadence: string | null;
 }
@@ -100,7 +108,8 @@ function asStringList(value: unknown, label: string, maxItems: number): string[]
   }
 
   if (cleaned.length > maxItems) {
-    throw new ProfileValidationError(`Use at most ${maxItems} ${label}`);
+    const noun = label.endsWith('s') ? label : `${label}s`;
+    throw new ProfileValidationError(`Use at most ${maxItems} ${noun}`);
   }
   return cleaned;
 }
@@ -193,16 +202,27 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
     getProfile: async (userId: number): Promise<ProfileRecord> => {
       const row = await get<ProfileRow>(
         db,
-        `SELECT resume, keywords, locations, search_cadence FROM profiles WHERE user_id = ?`,
+        `SELECT resume, keywords, skills, exclude_terms, locations, search_cadence FROM profiles WHERE user_id = ?`,
         [userId]
       );
       const boards = await loadBoards(db, userId);
       if (!row) {
-        return { resume: '', keywords: [], locations: [], boards, searchCadence: 'off', configured: false };
+        return {
+          resume: '',
+          titleTerms: [],
+          skills: [],
+          excludeTerms: [],
+          locations: [],
+          boards,
+          searchCadence: 'off',
+          configured: false,
+        };
       }
       return {
         resume: row.resume ?? '',
-        keywords: parseStringArray(row.keywords),
+        titleTerms: parseStringArray(row.keywords),
+        skills: parseStringArray(row.skills),
+        excludeTerms: parseStringArray(row.exclude_terms),
         locations: parseStringArray(row.locations),
         boards,
         searchCadence: readCadence(row.search_cadence),
@@ -213,7 +233,7 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
     saveProfile: async (userId: number, input: ProfileInput): Promise<ProfileRecord> => {
       const current = await get<ProfileRow>(
         db,
-        `SELECT resume, keywords, locations, search_cadence FROM profiles WHERE user_id = ?`,
+        `SELECT resume, keywords, skills, exclude_terms, locations, search_cadence FROM profiles WHERE user_id = ?`,
         [userId]
       );
 
@@ -228,8 +248,15 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
         }
       }
 
-      const keywords =
-        input.keywords !== undefined ? asStringList(input.keywords, 'keywords', 20) : parseStringArray(current?.keywords);
+      const titleSource = input.titleTerms !== undefined ? input.titleTerms : input.keywords;
+      const titleTerms =
+        titleSource !== undefined ? asStringList(titleSource, 'job title', 20) : parseStringArray(current?.keywords);
+      const skills =
+        input.skills !== undefined ? asStringList(input.skills, 'skill', 30) : parseStringArray(current?.skills);
+      const excludeTerms =
+        input.excludeTerms !== undefined
+          ? asStringList(input.excludeTerms, 'exclude term', 20)
+          : parseStringArray(current?.exclude_terms);
       const locations =
         input.locations !== undefined
           ? asStringList(input.locations, 'locations', 8)
@@ -242,15 +269,25 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
       try {
         await run(
           db,
-          `INSERT INTO profiles (user_id, resume, keywords, locations, search_cadence, updated_at)
-           VALUES (?, ?, ?, ?, ?, datetime('now'))
+          `INSERT INTO profiles (user_id, resume, keywords, skills, exclude_terms, locations, search_cadence, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
            ON CONFLICT(user_id) DO UPDATE SET
              resume = excluded.resume,
              keywords = excluded.keywords,
+             skills = excluded.skills,
+             exclude_terms = excluded.exclude_terms,
              locations = excluded.locations,
              search_cadence = excluded.search_cadence,
              updated_at = datetime('now')`,
-          [userId, resume, JSON.stringify(keywords), JSON.stringify(locations), searchCadence]
+          [
+            userId,
+            resume,
+            JSON.stringify(titleTerms),
+            JSON.stringify(skills),
+            JSON.stringify(excludeTerms),
+            JSON.stringify(locations),
+            searchCadence,
+          ]
         );
 
         if (boards) {

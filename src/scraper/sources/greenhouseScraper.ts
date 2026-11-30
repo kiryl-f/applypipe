@@ -1,14 +1,20 @@
 import axios, { AxiosInstance } from 'axios';
-import { stripHtml } from '../html.js';
+import { cleanLocation, stripHtml } from '../html.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
+
+interface GreenhouseDepartment {
+  name?: string;
+}
 
 interface GreenhouseJob {
   id: number;
   title?: string;
   absolute_url?: string;
+  first_published?: string;
   updated_at?: string;
   content?: string;
   location?: { name?: string } | string;
+  departments?: GreenhouseDepartment[];
 }
 
 interface GreenhouseBoardResponse {
@@ -28,8 +34,23 @@ export interface GreenhouseScraperOptions {
 
 function readLocation(location: GreenhouseJob['location']): string | undefined {
   if (!location) return undefined;
-  if (typeof location === 'string') return location.trim() || undefined;
-  return location.name?.trim() || undefined;
+  if (typeof location === 'string') return cleanLocation(location);
+  return cleanLocation(location.name);
+}
+
+function readDepartment(departments: GreenhouseDepartment[] | undefined): string | undefined {
+  if (!Array.isArray(departments)) return undefined;
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const department of departments) {
+    const name = department?.name?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  return names.length > 0 ? names.join(', ') : undefined;
 }
 
 export function createGreenhouseScraper(config: GreenhouseScraperOptions): JobScraper {
@@ -40,6 +61,7 @@ export function createGreenhouseScraper(config: GreenhouseScraperOptions): JobSc
 
   return {
     name: `greenhouse:${boardToken}`,
+    company: companyName,
 
     async scrape(options: ScrapeOptions = {}): Promise<ScrapedJob[]> {
       const res = await client.get<GreenhouseBoardResponse>(endpoint, {
@@ -58,33 +80,20 @@ export function createGreenhouseScraper(config: GreenhouseScraperOptions): JobSc
 
       const data = res.data;
       const rawJobs = Array.isArray(data?.jobs) ? data.jobs : [];
-
-      const normalizedKeywords = (options.keywords ?? [])
-        .map((keyword) => keyword.toLowerCase().trim())
-        .filter(Boolean);
-
       const results: ScrapedJob[] = [];
 
       for (const item of rawJobs) {
         if (!item.title || !item.absolute_url) continue;
 
-        const title = item.title.trim();
-        const description = item.content ? stripHtml(item.content) : '';
-
-        if (normalizedKeywords.length > 0) {
-          const haystack = `${title} ${description}`.toLowerCase();
-          const matches = normalizedKeywords.some((keyword) => haystack.includes(keyword));
-          if (!matches) continue;
-        }
-
         results.push({
-          title,
+          title: item.title.trim(),
           company: companyName,
           url: item.absolute_url.trim(),
-          description,
+          description: item.content ? stripHtml(item.content) : '',
           location: readLocation(item.location),
+          department: readDepartment(item.departments),
           externalId: String(item.id),
-          postedAt: item.updated_at,
+          postedAt: item.first_published || item.updated_at,
         });
 
         if (typeof options.limit === 'number' && results.length >= options.limit) {

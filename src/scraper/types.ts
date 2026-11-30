@@ -4,17 +4,18 @@ export interface ScrapedJob {
   url: string;
   description?: string;
   location?: string;
+  department?: string;
   externalId?: string;
   postedAt?: string;
 }
 
 export interface ScrapeOptions {
   signal?: AbortSignal;
-  keywords?: string[];
   limit?: number;
 }
 
 export interface JobScraper {
   readonly name: string;
+  readonly company: string;
   scrape(options?: ScrapeOptions): Promise<ScrapedJob[]>;
 }
