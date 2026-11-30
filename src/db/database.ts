@@ -26,6 +26,12 @@ function migrate(db: sqlite3.Database): void {
     `ALTER TABLE profiles ADD COLUMN skills TEXT NOT NULL DEFAULT '[]'`,
     `ALTER TABLE profiles ADD COLUMN exclude_terms TEXT NOT NULL DEFAULT '[]'`,
     `ALTER TABLE jobs ADD COLUMN match_reasons TEXT`,
+    `ALTER TABLE jobs ADD COLUMN fit_verdict TEXT`,
+    `ALTER TABLE jobs ADD COLUMN fit_json TEXT`,
+    `ALTER TABLE jobs ADD COLUMN fit_input_hash TEXT`,
+    `ALTER TABLE jobs ADD COLUMN fit_checked_at TEXT`,
+    `ALTER TABLE jobs ADD COLUMN fit_error TEXT`,
+    `ALTER TABLE profiles ADD COLUMN suggested_json TEXT`,
   ];
 
   for (const statement of statements) {

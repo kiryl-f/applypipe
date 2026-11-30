@@ -2,12 +2,19 @@ import axios, { AxiosInstance } from 'axios';
 import { cleanLocation, stripHtml } from '../html.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
 
+interface LeverList {
+  text?: string;
+  content?: string;
+}
+
 interface LeverPosting {
   id?: string;
   text?: string;
   hostedUrl?: string;
   descriptionPlain?: string;
   description?: string;
+  lists?: LeverList[];
+  additionalPlain?: string;
   createdAt?: number;
   categories?: {
     location?: string;
@@ -21,6 +28,25 @@ export interface LeverScraperOptions {
   companyName?: string;
   timeoutMs?: number;
   client?: AxiosInstance;
+}
+
+/** Lever splits responsibilities and requirements out of `descriptionPlain`. */
+export function leverDescription(item: LeverPosting): string {
+  const parts: string[] = [];
+  const intro = (item.descriptionPlain || (item.description ? stripHtml(item.description) : '')).trim();
+  if (intro) parts.push(intro);
+
+  for (const list of item.lists ?? []) {
+    const heading = typeof list.text === 'string' ? list.text.trim() : '';
+    const body = typeof list.content === 'string' ? stripHtml(list.content) : '';
+    if (heading && body) parts.push(`${heading}\n${body}`);
+    else if (heading) parts.push(heading);
+    else if (body) parts.push(body);
+  }
+
+  const extra = typeof item.additionalPlain === 'string' ? item.additionalPlain.trim() : '';
+  if (extra) parts.push(extra);
+  return parts.join('\n\n').trim();
 }
 
 function postedAtFromLever(createdAt: number | undefined): string | undefined {
@@ -60,7 +86,7 @@ export function createLeverScraper(config: LeverScraperOptions): JobScraper {
 
       for (const item of rawJobs) {
         if (!item.text || !item.hostedUrl) continue;
-        const description = (item.descriptionPlain || (item.description ? stripHtml(item.description) : '')).trim();
+        const description = leverDescription(item);
 
         results.push({
           title: item.text.trim(),

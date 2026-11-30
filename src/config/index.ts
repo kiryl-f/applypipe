@@ -8,8 +8,10 @@ export interface Config {
   openRouter: {
     apiKey: string;
     model: string;
+    fitModel: string;
     endpoint: string;
   };
+  fitDailyCap: number;
   adzuna: {
     appId: string;
     appKey: string;
@@ -36,6 +38,12 @@ function embedDimensions(): number {
   return parsed;
 }
 
+function positiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) return fallback;
+  return parsed;
+}
+
 function optionalUserId(value: string | undefined): number | null {
   if (!value?.trim()) return null;
   const parsed = Number(value);
@@ -49,8 +57,10 @@ export const config: Config = {
   openRouter: {
     apiKey: process.env.OPENROUTER_API_KEY || '',
     model: process.env.OPENROUTER_MODEL || 'baidu/ernie-5.5-flash-preview',
+    fitModel: process.env.OPENROUTER_FIT_MODEL || process.env.OPENROUTER_MODEL || 'baidu/ernie-5.5-flash-preview',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
   },
+  fitDailyCap: positiveInt(process.env.FIT_DAILY_CAP, 200),
   adzuna: {
     appId: process.env.ADZUNA_APP_ID || '',
     appKey: process.env.ADZUNA_APP_KEY || '',

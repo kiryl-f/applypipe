@@ -7,6 +7,10 @@ import { createProfileService } from './services/profileService';
 import { createAIService } from './services/aiService';
 import { createSearchService } from './services/searchService';
 import { createSearchScheduler } from './services/searchSchedule';
+import { createFitService } from './services/fitService';
+import { createFitScheduler } from './services/fitSchedule';
+import { handleFitCheck } from './services/handleFitCheck';
+import { handleProfileSuggest } from './services/handleProfileSuggest';
 import { logger } from './utils/logger';
 
 const WORKER_ID = `worker_${Math.random().toString(36).substring(2, 7)}`;
@@ -27,6 +31,12 @@ const profileService = createProfileService(db);
 const aiService = createAIService(config);
 const searchService = createSearchService(db, config);
 const searchScheduler = createSearchScheduler(queueService, profileService);
+const fitService = createFitService(db);
+const fitScheduler = createFitScheduler(queueService, profileService, fitService, {
+  aiAvailable: Boolean(config.openRouter.apiKey),
+  dailyCap: config.fitDailyCap,
+});
+const aiAvailable = Boolean(config.openRouter.apiKey);
 
 let isRunning = true;
 
@@ -125,6 +135,7 @@ async function pollQueue(): Promise<void> {
   while (isRunning) {
     try {
       await searchScheduler.enqueueDue();
+      await fitScheduler.enqueueDue();
       const item = await queueService.leaseNextJob(WORKER_ID);
       if (!item) {
         await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
@@ -150,6 +161,38 @@ async function pollQueue(): Promise<void> {
         typeof payload.jobId === 'number'
       ) {
         await handleCoverLetter(item.id, payload.userId, payload.jobId);
+        continue;
+      }
+      if (payload.type === 'fit_check') {
+        if (typeof payload.userId !== 'number' || typeof payload.jobId !== 'number') {
+          await queueService.failJob(item.id, 'Fit check is missing a user or role', 1);
+          continue;
+        }
+        await handleFitCheck({
+          queueId: item.id,
+          userId: payload.userId,
+          jobId: payload.jobId,
+          aiAvailable,
+          queueService,
+          profileService,
+          fitService,
+          aiService,
+        });
+        continue;
+      }
+      if (payload.type === 'profile_suggest') {
+        if (typeof payload.userId !== 'number') {
+          await queueService.failJob(item.id, 'CV suggestion is missing a user', 1);
+          continue;
+        }
+        await handleProfileSuggest({
+          queueId: item.id,
+          userId: payload.userId,
+          aiAvailable,
+          queueService,
+          profileService,
+          aiService,
+        });
         continue;
       }
 

@@ -49,7 +49,7 @@ export interface QueueService {
   hasPendingTask(userId: number, type: string, jobId?: number): Promise<boolean>;
   leaseNextJob(workerId: string): Promise<QueueItem | null>;
   completeJob(queueId: number, result?: unknown): Promise<void>;
-  failJob(queueId: number, errorMessage: string, maxAttempts?: number): Promise<void>;
+  failJob(queueId: number, errorMessage: string, maxAttempts?: number): Promise<{ final: boolean }>;
   getQueueSummary(userId: number): Promise<QueueSummary>;
   latestTaskCreatedAt(userId: number, type: string): Promise<string | null>;
 }
@@ -160,12 +160,18 @@ export function createQueueService(db: sqlite3.Database): QueueService {
           db.run('BEGIN TRANSACTION', (err) => {
             if (err) return reject(err);
 
+            // Cover letters and searches run before fit checks and CV suggestions.
             const findQuery = `
               SELECT id, job_data, status, attempts
               FROM job_queue
               WHERE status = 'PENDING'
                  OR (status = 'PROCESSING' AND locked_until < datetime('now'))
-              ORDER BY created_at ASC
+              ORDER BY
+                CASE
+                  WHEN json_extract(job_data, '$.type') IN ('fit_check', 'profile_suggest') THEN 1
+                  ELSE 0
+                END ASC,
+                created_at ASC
               LIMIT 1
             `;
 
@@ -216,10 +222,11 @@ export function createQueueService(db: sqlite3.Database): QueueService {
       logger.debug('Queue item marked completed', { queueId });
     },
 
-    failJob: async (queueId: number, errorMessage: string, maxAttempts = 3): Promise<void> => {
+    failJob: async (queueId: number, errorMessage: string, maxAttempts = 3): Promise<{ final: boolean }> => {
       const row = await get<{ attempts: number }>(db, `SELECT attempts FROM job_queue WHERE id = ?`, [queueId]);
       const attempts = row?.attempts ?? 0;
-      const newStatus = attempts >= maxAttempts ? 'DEAD_LETTER' : 'PENDING';
+      const final = attempts >= maxAttempts;
+      const newStatus = final ? 'DEAD_LETTER' : 'PENDING';
       await run(
         db,
         `UPDATE job_queue
@@ -232,6 +239,7 @@ export function createQueueService(db: sqlite3.Database): QueueService {
         attempts,
         error: errorMessage,
       });
+      return { final };
     },
 
     getQueueSummary: async (userId: number): Promise<QueueSummary> => {

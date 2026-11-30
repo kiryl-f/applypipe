@@ -1,5 +1,6 @@
 import sqlite3 from 'sqlite3';
 import { all, get, run } from '../db/query';
+import { ProfileSuggestions } from './suggestPrompt';
 
 export const BOARD_SOURCES = ['greenhouse', 'lever', 'ashby'] as const;
 export type BoardSource = (typeof BOARD_SOURCES)[number];
@@ -32,6 +33,7 @@ export interface ProfileRecord {
   boards: BoardRecord[];
   searchCadence: SearchCadence;
   configured: boolean;
+  suggested: ProfileSuggestions | null;
 }
 
 export interface ProfileInput {
@@ -53,6 +55,7 @@ interface ProfileRow {
   exclude_terms: string | null;
   locations: string;
   search_cadence: string | null;
+  suggested_json: string | null;
 }
 
 function readCadence(value: string | null | undefined): SearchCadence {
@@ -168,6 +171,25 @@ function parseBoards(value: unknown): ParsedBoard[] {
   return boards;
 }
 
+function parseSuggestions(raw: string | null | undefined): ProfileSuggestions | null {
+  if (!raw?.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const titleTerms = Array.isArray(record.titleTerms)
+      ? record.titleTerms.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map((item) => item.trim())
+      : [];
+    const skills = Array.isArray(record.skills)
+      ? record.skills.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map((item) => item.trim())
+      : [];
+    if (titleTerms.length === 0 && skills.length === 0) return null;
+    return { titleTerms, skills };
+  } catch {
+    return null;
+  }
+}
+
 function toBoard(row: BoardRow): BoardRecord {
   const source: BoardSource = isBoardSource(row.source) ? row.source : 'greenhouse';
   return {
@@ -194,7 +216,9 @@ async function loadBoards(db: sqlite3.Database, userId: number): Promise<BoardRe
 export interface ProfileService {
   getProfile(userId: number): Promise<ProfileRecord>;
   saveProfile(userId: number, input: ProfileInput): Promise<ProfileRecord>;
+  saveSuggestions(userId: number, suggestions: ProfileSuggestions): Promise<void>;
   listDailyUserIds(): Promise<number[]>;
+  listUsersWithResume(): Promise<number[]>;
 }
 
 export function createProfileService(db: sqlite3.Database): ProfileService {
@@ -202,7 +226,8 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
     getProfile: async (userId: number): Promise<ProfileRecord> => {
       const row = await get<ProfileRow>(
         db,
-        `SELECT resume, keywords, skills, exclude_terms, locations, search_cadence FROM profiles WHERE user_id = ?`,
+        `SELECT resume, keywords, skills, exclude_terms, locations, search_cadence, suggested_json
+         FROM profiles WHERE user_id = ?`,
         [userId]
       );
       const boards = await loadBoards(db, userId);
@@ -216,6 +241,7 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
           boards,
           searchCadence: 'off',
           configured: false,
+          suggested: null,
         };
       }
       return {
@@ -227,13 +253,15 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
         boards,
         searchCadence: readCadence(row.search_cadence),
         configured: true,
+        suggested: parseSuggestions(row.suggested_json),
       };
     },
 
     saveProfile: async (userId: number, input: ProfileInput): Promise<ProfileRecord> => {
       const current = await get<ProfileRow>(
         db,
-        `SELECT resume, keywords, skills, exclude_terms, locations, search_cadence FROM profiles WHERE user_id = ?`,
+        `SELECT resume, keywords, skills, exclude_terms, locations, search_cadence, suggested_json
+         FROM profiles WHERE user_id = ?`,
         [userId]
       );
 
@@ -311,10 +339,32 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
       return createProfileService(db).getProfile(userId);
     },
 
+    saveSuggestions: async (userId: number, suggestions: ProfileSuggestions): Promise<void> => {
+      const json = JSON.stringify({
+        titleTerms: suggestions.titleTerms,
+        skills: suggestions.skills,
+      });
+      await run(
+        db,
+        `INSERT INTO profiles (user_id, suggested_json)
+         VALUES (?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET suggested_json = excluded.suggested_json`,
+        [userId, json]
+      );
+    },
+
     listDailyUserIds: async (): Promise<number[]> => {
       const rows = await all<{ user_id: number }>(
         db,
         `SELECT user_id FROM profiles WHERE search_cadence = 'daily' ORDER BY user_id`
+      );
+      return rows.map((row) => row.user_id);
+    },
+
+    listUsersWithResume: async (): Promise<number[]> => {
+      const rows = await all<{ user_id: number }>(
+        db,
+        `SELECT user_id FROM profiles WHERE resume IS NOT NULL AND TRIM(resume) != '' ORDER BY user_id`
       );
       return rows.map((row) => row.user_id);
     },

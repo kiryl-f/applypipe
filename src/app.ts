@@ -79,8 +79,9 @@ const authService = createAuthService(db, { sessionTtlMs });
 const requireAuth = createRequireAuth(authService);
 
 app.use('/api/auth', createAuthRoutes(authService, { sessionTtlMs }));
-app.use('/api/jobs', requireAuth, createJobRoutes(queueService, jobService, profileService));
-app.use('/api/profile', requireAuth, createProfileRoutes(profileService));
+const aiAvailable = Boolean(config.openRouter.apiKey);
+app.use('/api/jobs', requireAuth, createJobRoutes(queueService, jobService, profileService, { aiAvailable }));
+app.use('/api/profile', requireAuth, createProfileRoutes(profileService, queueService, { aiAvailable }));
 app.use('/api/search', requireAuth, createSearchRoutes(queueService));
 
 // Serve the built Svelte frontend (if present) so the Express server can host
@@ -97,6 +98,14 @@ if (fs.existsSync(path.join(frontendDist, 'index.html'))) {
 }
 
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  if (err?.status === 413 || err?.type === 'entity.too.large') {
+    res.status(413).json({ error: 'File must be 5 MB or smaller.' });
+    return;
+  }
   logger.error(`Unhandled error: ${err.message}`, { stack: err.stack, url: req.originalUrl });
   res.status(500).json({ error: 'Internal Server Error' });
 });

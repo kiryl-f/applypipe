@@ -1,5 +1,7 @@
 import sqlite3 from 'sqlite3';
 import { all, get, run } from '../db/query';
+import { isFitDue } from './fitService';
+import { FitVerdict } from './fitReply';
 import { MatchReasons } from './searchMatch';
 
 export type JobStatus = 'new' | 'saved' | 'applied' | 'passed';
@@ -27,6 +29,21 @@ export interface JobRecord extends JobInput {
   created_at: string;
 }
 
+export type FitState = 'none' | 'pending' | 'done' | 'failed';
+
+export interface JobFit {
+  verdict: FitVerdict;
+  summary: string;
+  strengths: string[];
+  gaps: string[];
+  checkedAt: string;
+}
+
+export interface FitReadContext {
+  resume: string;
+  aiAvailable: boolean;
+}
+
 export interface JobDto {
   id: number;
   title: string;
@@ -44,6 +61,8 @@ export interface JobDto {
   matchReasons: MatchReasons | null;
   notes: string;
   appliedAt: string | null;
+  fit: JobFit | null;
+  fitState: FitState;
 }
 
 export interface JobFacets {
@@ -61,6 +80,7 @@ export interface JobListFilters {
   status?: string;
   hasLetter?: string;
   postedWithinDays?: number;
+  fit?: 'strong' | 'possible' | 'weak' | 'unchecked';
 }
 
 export interface JobListResult {
@@ -97,6 +117,11 @@ interface JobRow {
   notes: string | null;
   applied_at: string | null;
   user_id: number | null;
+  fit_verdict: string | null;
+  fit_json: string | null;
+  fit_input_hash: string | null;
+  fit_checked_at: string | null;
+  fit_error: string | null;
 }
 
 export function isJobStatus(value: unknown): value is JobStatus {
@@ -122,7 +147,57 @@ function parseMatchReasons(raw: string | null): MatchReasons | null {
   }
 }
 
-function toDto(row: JobRow): JobDto {
+function stringList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim());
+}
+
+function parseStoredFit(row: JobRow): JobFit | null {
+  if (row.fit_verdict !== 'strong' && row.fit_verdict !== 'possible' && row.fit_verdict !== 'weak') return null;
+  if (!row.fit_checked_at?.trim() || !row.fit_json?.trim()) return null;
+  try {
+    const parsed = JSON.parse(row.fit_json) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.summary !== 'string' || !record.summary.trim()) return null;
+    const strengths = stringList(record.strengths);
+    const gaps = stringList(record.gaps);
+    if (!strengths || !gaps) return null;
+    return {
+      verdict: row.fit_verdict,
+      summary: record.summary.trim(),
+      strengths,
+      gaps,
+      checkedAt: row.fit_checked_at,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function deriveFit(row: JobRow, ctx?: FitReadContext): { fit: JobFit | null; fitState: FitState } {
+  const fit = parseStoredFit(row);
+  const enabled = Boolean(ctx?.aiAvailable && ctx.resume.trim());
+  if (!enabled || !ctx) return { fit, fitState: 'none' };
+  const due = isFitDue(
+    {
+      status: row.status ?? '',
+      title: row.title,
+      description: row.description,
+      fitInputHash: row.fit_input_hash,
+    },
+    ctx.resume
+  );
+  if (due) return { fit, fitState: 'pending' };
+  if (row.fit_error?.trim()) return { fit: null, fitState: 'failed' };
+  if (fit) return { fit, fitState: 'done' };
+  return { fit: null, fitState: 'none' };
+}
+
+function toDto(row: JobRow, fitContext?: FitReadContext): JobDto {
+  const fitFields = deriveFit(row, fitContext);
   return {
     id: row.id,
     title: row.title,
@@ -140,6 +215,8 @@ function toDto(row: JobRow): JobDto {
     matchReasons: parseMatchReasons(row.match_reasons),
     notes: row.notes ?? '',
     appliedAt: row.applied_at,
+    fit: fitFields.fit,
+    fitState: fitFields.fitState,
   };
 }
 
@@ -193,6 +270,13 @@ function buildWhere(filters: JobListFilters, options?: { skipCompany?: boolean }
     clauses.push(`(cover_letter IS NULL OR TRIM(cover_letter) = '')`);
   }
 
+  if (filters.fit === 'strong' || filters.fit === 'possible' || filters.fit === 'weak') {
+    clauses.push('fit_verdict = ?');
+    params.push(filters.fit);
+  } else if (filters.fit === 'unchecked') {
+    clauses.push(`(fit_verdict IS NULL OR TRIM(fit_verdict) = '')`);
+  }
+
   const postedModifier =
     filters.postedWithinDays !== undefined ? POSTED_WINDOWS[filters.postedWithinDays] : undefined;
   if (postedModifier) {
@@ -206,11 +290,11 @@ function buildWhere(filters: JobListFilters, options?: { skipCompany?: boolean }
 export interface JobService {
   saveJob(jobData: JobInput): Promise<{ id: number }>;
   getAllJobs(): Promise<JobRecord[]>;
-  listJobs(filters: JobListFilters): Promise<JobListResult>;
+  listJobs(filters: JobListFilters, fit?: FitReadContext): Promise<JobListResult>;
   listFacets(filters: JobListFilters): Promise<JobFacets>;
   listUrls(): Promise<string[]>;
   listDismissedUrls(userId: number): Promise<string[]>;
-  getById(id: number, userId: number): Promise<JobDto | null>;
+  getById(id: number, userId: number, fit?: FitReadContext): Promise<JobDto | null>;
   findByUrl(url: string): Promise<JobRecord | null>;
   updateCoverLetter(id: number, userId: number, coverLetter: string): Promise<boolean>;
   updateStatus(id: number, userId: number, status: JobStatus): Promise<boolean>;
@@ -266,7 +350,7 @@ export function createJobService(db: sqlite3.Database): JobService {
       return all<JobRecord>(db, `SELECT * FROM jobs ORDER BY created_at DESC`);
     },
 
-    listJobs: async (filters: JobListFilters): Promise<JobListResult> => {
+    listJobs: async (filters: JobListFilters, fit?: FitReadContext): Promise<JobListResult> => {
       const where = buildWhere(filters);
       const matchedRow = await get<{ count: number }>(
         db,
@@ -283,7 +367,15 @@ export function createJobService(db: sqlite3.Database): JobService {
         `SELECT * FROM jobs
          WHERE ${where.sql}
          ORDER BY
-           CASE WHEN status = 'new' THEN COALESCE(match_score, 0) ELSE -1 END DESC,
+           CASE WHEN status = 'new' THEN 0 ELSE 1 END ASC,
+           CASE
+             WHEN status != 'new' THEN 0
+             WHEN fit_verdict = 'strong' THEN 0
+             WHEN fit_verdict = 'possible' THEN 1
+             WHEN fit_verdict IS NULL OR TRIM(fit_verdict) = '' THEN 2
+             ELSE 3
+           END ASC,
+           CASE WHEN status = 'new' THEN COALESCE(match_score, 0) ELSE 0 END DESC,
            datetime(COALESCE(posted_at, created_at)) DESC,
            id DESC
          LIMIT ?`,
@@ -291,7 +383,7 @@ export function createJobService(db: sqlite3.Database): JobService {
       );
       const matched = matchedRow?.count ?? 0;
       return {
-        jobs: rows.map(toDto),
+        jobs: rows.map((row) => toDto(row, fit)),
         matched,
         total: totalRow?.count ?? 0,
         truncated: matched > rows.length,
@@ -318,9 +410,9 @@ export function createJobService(db: sqlite3.Database): JobService {
       return rows.map((row) => row.url);
     },
 
-    getById: async (id: number, userId: number): Promise<JobDto | null> => {
+    getById: async (id: number, userId: number, fit?: FitReadContext): Promise<JobDto | null> => {
       const row = await get<JobRow>(db, `SELECT * FROM jobs WHERE id = ? AND user_id = ?`, [id, userId]);
-      return row ? toDto(row) : null;
+      return row ? toDto(row, fit) : null;
     },
 
     findByUrl: async (url: string): Promise<JobRecord | null> => {

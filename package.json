@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "tsx --test src/scraper/html.test.ts src/services/searchMatch.test.ts src/services/queueService.test.ts",
+    "test": "tsx --test src/scraper/html.test.ts src/scraper/sources/leverScraper.test.ts src/services/searchMatch.test.ts src/services/queueService.test.ts src/services/queueLease.test.ts src/services/fitReply.test.ts src/services/aiService.test.ts src/services/fitService.test.ts src/services/resumeExtract.test.ts",
+    "fit-report": "tsx src/fitReport.ts",
     "rescore": "tsx src/rescore.ts",
     "scrape": "tsx src/scraper.ts",
     "check": "tsx src/checkDb.ts",
@@ -24,6 +25,7 @@
     "express-rate-limit": "^8.7.4",
     "helmet": "^8.3.0",
     "sqlite3": "^6.0.1",
+    "unpdf": "^2.2.3",
     "winston": "^3.19.0"
   },
   "devDependencies": {

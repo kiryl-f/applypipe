@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { isUniqueConstraint } from '../db/errors';
 import { sessionUserId } from '../middleware/requireAuth';
-import { isJobStatus, JobDto, JobInput, JobListFilters, JobService, JobStatus } from '../services/jobService';
+import { FitReadContext, isJobStatus, JobDto, JobInput, JobListFilters, JobService, JobStatus } from '../services/jobService';
 import { ProfileService } from '../services/profileService';
 import { QueueService } from '../services/queueService';
 
@@ -32,6 +32,12 @@ function queryString(value: unknown): string | undefined {
   return undefined;
 }
 
+function fitFilter(value: unknown): JobListFilters['fit'] {
+  const raw = queryString(value);
+  if (raw === 'strong' || raw === 'possible' || raw === 'weak' || raw === 'unchecked') return raw;
+  return undefined;
+}
+
 function postedWithinDays(value: unknown): number | undefined {
   const raw = queryString(value);
   if (!raw) return undefined;
@@ -50,6 +56,7 @@ function filtersFromQuery(userId: number, query: Request['query']): JobListFilte
     status: queryString(query.status),
     hasLetter: queryString(query.hasLetter),
     postedWithinDays: postedWithinDays(query.postedWithinDays),
+    fit: fitFilter(query.fit),
   };
 }
 
@@ -57,7 +64,8 @@ async function saveManualJob(
   req: Request,
   res: Response,
   jobService: JobService,
-  queueService: QueueService
+  queueService: QueueService,
+  fitContext: FitReadContext
 ): Promise<void> {
   const userId = sessionUserId(req);
 
@@ -108,7 +116,7 @@ async function saveManualJob(
 
   try {
     const { id } = await jobService.saveJob(input);
-    const job = await jobService.getById(id, userId);
+    const job = await jobService.getById(id, userId, fitContext);
     res.status(201).json({ job });
   } catch (err) {
     if (isUniqueConstraint(err)) {
@@ -123,16 +131,26 @@ async function saveManualJob(
 export function createJobRoutes(
   queueService: QueueService,
   jobService: JobService,
-  profileService: ProfileService
+  profileService: ProfileService,
+  options: { aiAvailable: boolean }
 ): Router {
   const router = Router();
 
+  async function readFit(userId: number): Promise<FitReadContext> {
+    const profile = await profileService.getProfile(userId);
+    return { resume: profile.resume, aiAvailable: options.aiAvailable };
+  }
+
   router.post('/enqueue', (req, res, next) => {
-    saveManualJob(req, res, jobService, queueService).catch(next);
+    readFit(sessionUserId(req))
+      .then((fit) => saveManualJob(req, res, jobService, queueService, fit))
+      .catch(next);
   });
 
   router.post('/', (req, res, next) => {
-    saveManualJob(req, res, jobService, queueService).catch(next);
+    readFit(sessionUserId(req))
+      .then((fit) => saveManualJob(req, res, jobService, queueService, fit))
+      .catch(next);
   });
 
   router.get('/', async (req: Request, res: Response) => {
@@ -140,8 +158,9 @@ export function createJobRoutes(
 
     try {
       const filters = filtersFromQuery(userId, req.query);
+      const fit = await readFit(userId);
       const [list, facets] = await Promise.all([
-        jobService.listJobs(filters),
+        jobService.listJobs(filters, fit),
         jobService.listFacets(filters),
       ]);
       res.json({
@@ -176,7 +195,7 @@ export function createJobRoutes(
       return;
     }
     try {
-      const job = await jobService.getById(id, userId);
+      const job = await jobService.getById(id, userId, await readFit(userId));
       if (!job) {
         res.status(404).json({ error: 'Job not found' });
         return;
@@ -309,7 +328,7 @@ export function createJobRoutes(
           return;
         }
       }
-      const job: JobDto | null = await jobService.getById(id, userId);
+      const job: JobDto | null = await jobService.getById(id, userId, await readFit(userId));
       if (!job) {
         res.status(404).json({ error: 'Job not found' });
         return;
