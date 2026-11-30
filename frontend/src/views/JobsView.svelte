@@ -1,12 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
-    deleteJob,
     fetchJobs,
     fetchQueueSummary,
-    requestCoverLetter,
-    updateCoverLetter,
-    updateJobDetails,
     updateJobStatus,
     type Job,
     type JobFacets,
@@ -18,10 +14,11 @@
   import JobsPageHeader from '../components/JobsPageHeader.svelte';
   import { formatQueueActivity } from '../lib/queueActivity';
   import { setShellQueueHint } from '../lib/shellQueue';
+  import { isFromLatestSearch, sourceLabel } from '../lib/searchPresentation';
   import LoadingBlock from '../components/LoadingBlock.svelte';
-  import InlineFeedback from '../components/InlineFeedback.svelte';
   import JobFilters from '../components/JobFilters.svelte';
   import JobListItem from '../components/JobListItem.svelte';
+  import RoleDetail from '../components/RoleDetail.svelte';
   import { jobDetailPath } from '../lib/routes';
   import { navigate } from '../lib/router';
 
@@ -54,10 +51,14 @@
   let queryTimer: ReturnType<typeof setTimeout> | null = null;
 
   let selectedId = $state<number | null>(null);
+  let cursorId = $state<number | null>(null);
 
   let queueSummary = $state<QueueSummary | null>(null);
   const searchRunning = $derived(
     (queueSummary?.tasks ?? []).some((task) => task.type === 'search' && task.status === 'PROCESSING')
+  );
+  const searchQueued = $derived(
+    (queueSummary?.tasks ?? []).some((task) => task.type === 'search' && task.status === 'PENDING')
   );
   let queueError = $state<string | null>(null);
   let queueNotice = $state<string | null>(null);
@@ -67,29 +68,10 @@
   let queueRequest = 0;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
-  let draftJobId = $state<number | null>(null);
-  let letterDraft = $state('');
-  let savedLetter = $state('');
-  let pendingGenerated = $state<string | null>(null);
-  let ignoredServerLetter: string | null = null;
-  let saving = $state(false);
-  let detailsSaving = $state(false);
-  let deleting = $state(false);
   let statusSaving = $state(false);
-  let letterError = $state<string | null>(null);
-  let descriptionDraft = $state('');
-  let savedDescription = $state('');
-  let notesDraft = $state('');
-  let savedNotes = $state('');
 
-  let copied = $state(false);
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
-
-  let detailFeedback = $state<{ tone: 'success' | 'error' | 'info'; message: string } | null>(null);
-
-  const dirty = $derived(letterDraft !== savedLetter);
-  const detailsDirty = $derived(descriptionDraft !== savedDescription || notesDraft !== savedNotes);
   const selected = $derived(jobs.find((job) => job.id === selectedId) ?? null);
+  const highlightedId = $derived(selectedId ?? cursorId);
   const writingIds = $derived(
     new Set(
       (queueSummary?.tasks ?? [])
@@ -121,14 +103,6 @@
     if (company !== 'ALL') names.add(company);
     return [...names].sort((a, b) => a.localeCompare(b));
   });
-  const letterState = $derived.by(() => {
-    if (writing) return 'Writing…';
-    if (dirty) return 'Unsaved changes';
-    if (savedLetter.trim()) return 'Saved';
-    return 'Not written yet';
-  });
-  const descriptionOpen = $derived((selected?.description?.trim().length ?? 0) <= 480);
-
   const activeFilterCount = $derived.by(() => {
     let count = 0;
     if (query.trim()) count += 1;
@@ -141,39 +115,21 @@
     return count;
   });
 
-  const nextAction = $derived.by(() => {
-    if (!selected || writing) return null;
-    const hasLetterText = Boolean((savedLetter || letterDraft).trim());
-    if (!hasLetterText) {
-      return {
-        message: 'Next: write a cover letter for this role.',
-        primary: 'write' as const,
-        label: 'Write cover letter',
-      };
-    }
-    if (letterDraft.trim()) {
-      return {
-        message: 'Next: copy your cover letter into the application.',
-        primary: 'copy' as const,
-        label: copied ? 'Copied' : 'Copy cover letter',
-      };
-    }
-    return null;
-  });
-
   $effect(() => {
     setShellQueueHint(formatQueueActivity(queueSummary, jobs));
   });
 
   onMount(() => {
     selectedId = selectedJobId;
+    if (selectedJobId !== null) cursorId = selectedJobId;
+    window.addEventListener('keydown', onKeyDown);
     void loadJobs();
     void refreshQueue();
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
       setShellQueueHint(null);
       stopPolling();
       if (queryTimer) clearTimeout(queryTimer);
-      if (copyTimer) clearTimeout(copyTimer);
     };
   });
 
@@ -181,9 +137,7 @@
     const fromUrl = selectedJobId;
     if (fromUrl === selectedId) return;
     selectedId = fromUrl;
-    const job = fromUrl !== null ? (jobs.find((item) => item.id === fromUrl) ?? null) : null;
-    adoptLetter(job, true);
-    adoptDetails(job, true);
+    if (fromUrl !== null) cursorId = fromUrl;
   });
 
   function preferWideLayout(): boolean {
@@ -277,14 +231,6 @@
     }
   }
 
-  function showDetailFeedback(tone: 'success' | 'error' | 'info', message: string): void {
-    detailFeedback = { tone, message };
-  }
-
-  function clearDetailFeedback(): void {
-    detailFeedback = null;
-  }
-
   function reloadFromFilters(): void {
     void loadJobs({ silent: true });
   }
@@ -308,57 +254,16 @@
       selectedId = selectedJobId;
     }
 
-    const current = list.jobs.find((job) => job.id === selectedId) ?? null;
-    adoptLetter(current, hasSelect);
-    adoptDetails(current, hasSelect);
+    if (cursorId !== null && !list.jobs.some((job) => job.id === cursorId)) {
+      cursorId = list.jobs[0]?.id ?? null;
+    } else if (selectedId !== null) {
+      cursorId = selectedId;
+    } else if (cursorId === null && list.jobs.length > 0 && !preferWideLayout()) {
+      cursorId = list.jobs[0].id;
+    }
+
     if (selectId !== undefined && !hasSelect) {
       queueNotice = 'Saved. It is hidden by the current filters.';
-    }
-  }
-
-  function adoptLetter(job: Job | null, force: boolean): void {
-    const nextSaved = job?.coverLetter ?? '';
-    if (!job || force || job.id !== draftJobId) {
-      draftJobId = job?.id ?? null;
-      letterDraft = nextSaved;
-      savedLetter = nextSaved;
-      pendingGenerated = null;
-      ignoredServerLetter = null;
-      copied = false;
-      letterError = null;
-      return;
-    }
-    if (
-      letterDraft !== savedLetter &&
-      nextSaved !== savedLetter &&
-      nextSaved.trim().length > 0 &&
-      nextSaved !== ignoredServerLetter
-    ) {
-      pendingGenerated = nextSaved;
-      return;
-    }
-    if (letterDraft === savedLetter) letterDraft = nextSaved;
-    savedLetter = nextSaved;
-    if (letterDraft === savedLetter) pendingGenerated = null;
-  }
-
-  function adoptDetails(job: Job | null, force: boolean): void {
-    const nextDescription = job?.description ?? '';
-    const nextNotes = job?.notes ?? '';
-    if (!job || force) {
-      descriptionDraft = nextDescription;
-      savedDescription = nextDescription;
-      notesDraft = nextNotes;
-      savedNotes = nextNotes;
-      return;
-    }
-    if (descriptionDraft === savedDescription) {
-      descriptionDraft = nextDescription;
-      savedDescription = nextDescription;
-    }
-    if (notesDraft === savedNotes) {
-      notesDraft = nextNotes;
-      savedNotes = nextNotes;
     }
   }
 
@@ -373,28 +278,40 @@
 
   function mergeJob(updated: Job): void {
     if (!jobMatches(updated)) {
-      const removingSelected = selectedId === updated.id;
+      const index = jobs.findIndex((job) => job.id === updated.id);
+      const neighborId = jobs[index + 1]?.id ?? jobs[index - 1]?.id ?? null;
       jobs = jobs.filter((job) => job.id !== updated.id);
       matched = Math.max(0, matched - 1);
-      if (removingSelected) {
-        selectedId = jobs[0]?.id ?? null;
-        const next = jobs.find((job) => job.id === selectedId) ?? null;
-        adoptLetter(next, true);
-        adoptDetails(next, true);
+      if (selectedId === updated.id) {
+        if (neighborId) selectJob(neighborId);
+        else {
+          selectedId = null;
+          cursorId = null;
+          navigate('/jobs');
+        }
       }
       return;
     }
     jobs = jobs.map((job) => (job.id === updated.id ? updated : job));
   }
 
+  function scrollRoleIntoView(id: number): void {
+    queueMicrotask(() => {
+      document.getElementById(`role-${id}`)?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
   function selectJob(id: number): void {
     queueNotice = null;
-    detailFeedback = null;
+    cursorId = id;
     selectedId = id;
-    const next = jobs.find((job) => job.id === id) ?? null;
-    adoptLetter(next, true);
-    adoptDetails(next, true);
     navigate(jobDetailPath(id));
+    scrollRoleIntoView(id);
+  }
+
+  function focusCursor(id: number): void {
+    cursorId = id;
+    scrollRoleIntoView(id);
   }
 
   function backToList(): void {
@@ -427,207 +344,111 @@
     void loadJobs({ silent: true });
   }
 
-  async function setStatus(next: JobStatus): Promise<void> {
-    if (!selected || statusSaving) return;
-    const statusToSave: JobStatus = selected.status === next ? 'new' : next;
+  async function applyStatus(
+    job: Job,
+    next: JobStatus,
+    options: { advance: boolean; openNext: boolean }
+  ): Promise<void> {
+    if (statusSaving) return;
+    const index = jobs.findIndex((item) => item.id === job.id);
+    const neighborId = index === -1 ? null : (jobs[index + 1]?.id ?? jobs[index - 1]?.id ?? null);
+    const wasOpen = selectedId === job.id;
     statusSaving = true;
-    letterError = null;
     try {
-      const updated = await updateJobStatus(selected.id, statusToSave);
-      mergeJob(updated);
-      if (statusToSave === 'new') {
-        showDetailFeedback('success', 'Cleared status');
+      const updated = await updateJobStatus(job.id, next);
+      if (jobMatches(updated)) {
+        jobs = jobs.map((item) => (item.id === updated.id ? updated : item));
       } else {
-        showDetailFeedback('success', `Marked as ${statusLabel(statusToSave)}`);
+        jobs = jobs.filter((item) => item.id !== updated.id);
+        matched = Math.max(0, matched - 1);
+      }
+      const stillThere = jobs.some((item) => item.id === updated.id);
+      if (stillThere && !options.advance) return;
+      const target = neighborId !== null && jobs.some((item) => item.id === neighborId) ? neighborId : null;
+      const open = wasOpen || (options.openNext && preferWideLayout());
+      if (target) {
+        if (open) selectJob(target);
+        else focusCursor(target);
+      } else if (wasOpen) {
+        selectedId = null;
+        cursorId = null;
+        navigate('/jobs');
+      } else {
+        cursorId = null;
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update status';
-      letterError = msg;
-      showDetailFeedback('error', msg);
+      throw err instanceof Error ? err : new Error('Failed to update status');
     } finally {
       statusSaving = false;
     }
   }
 
-  async function saveDetails(): Promise<void> {
-    if (!selected || !detailsDirty || detailsSaving) return;
-    const id = selected.id;
-    detailsSaving = true;
-    try {
-      const updated = await updateJobDetails(id, {
-        description: descriptionDraft,
-        notes: notesDraft,
-      });
-      descriptionDraft = updated.description ?? '';
-      savedDescription = descriptionDraft;
-      notesDraft = updated.notes;
-      savedNotes = notesDraft;
-      mergeJob(updated);
-      showDetailFeedback('success', 'Role details saved');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to save role details';
-      showDetailFeedback('error', msg);
-    } finally {
-      detailsSaving = false;
+  function highlightedJob(): Job | null {
+    const id = selectedId ?? cursorId;
+    if (id === null) return null;
+    return jobs.find((job) => job.id === id) ?? null;
+  }
+
+  function moveCursor(delta: number): void {
+    if (jobs.length === 0) return;
+    const currentId = selectedId ?? cursorId;
+    const index = jobs.findIndex((job) => job.id === currentId);
+    const nextIndex = index === -1 ? (delta > 0 ? 0 : jobs.length - 1) : index + delta;
+    if (nextIndex < 0 || nextIndex >= jobs.length) return;
+    const id = jobs[nextIndex].id;
+    if (selectedId !== null || preferWideLayout()) selectJob(id);
+    else focusCursor(id);
+  }
+
+  function isTextEntry(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return target.isContentEditable;
+  }
+
+  function onKeyDown(event: KeyboardEvent): void {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isTextEntry(event.target)) return;
+    const key = event.key;
+    if (key === 'j' || key === 'ArrowDown') {
+      event.preventDefault();
+      moveCursor(1);
+    } else if (key === 'k' || key === 'ArrowUp') {
+      event.preventDefault();
+      moveCursor(-1);
+    } else if (key === 's' || key === 'S') {
+      const job = highlightedJob();
+      if (!job || statusSaving || job.status === 'saved') return;
+      event.preventDefault();
+      void applyStatus(job, 'saved', { advance: false, openNext: false });
+    } else if (key === 'p' || key === 'P') {
+      const job = highlightedJob();
+      if (!job || statusSaving || job.status === 'passed') return;
+      event.preventDefault();
+      void applyStatus(job, 'passed', { advance: true, openNext: selectedId !== null || preferWideLayout() });
     }
   }
 
-  async function removeRole(): Promise<void> {
-    if (!selected || deleting) return;
-    const title = selected.title || 'this role';
-    if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
-    const id = selected.id;
-    deleting = true;
-    try {
-      await deleteJob(id);
-      jobs = jobs.filter((job) => job.id !== id);
-      matched = Math.max(0, matched - 1);
-      total = Math.max(0, total - 1);
+  function handleRemoved(id: number): void {
+    const index = jobs.findIndex((job) => job.id === id);
+    const neighborId = jobs[index + 1]?.id ?? jobs[index - 1]?.id ?? null;
+    jobs = jobs.filter((job) => job.id !== id);
+    matched = Math.max(0, matched - 1);
+    total = Math.max(0, total - 1);
+    if (selectedId !== id) return;
+    if (neighborId && preferWideLayout()) selectJob(neighborId);
+    else {
       selectedId = null;
-      adoptLetter(null, true);
-      adoptDetails(null, true);
+      cursorId = neighborId;
       navigate('/jobs');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to delete role';
-      showDetailFeedback('error', msg);
-    } finally {
-      deleting = false;
     }
   }
 
-  async function saveCoverLetter(): Promise<void> {
-    if (!selected || !dirty || saving) return;
-    const id = selected.id;
-    saving = true;
-    letterError = null;
-    try {
-      const text = await updateCoverLetter(id, letterDraft);
-      savedLetter = text;
-      letterDraft = text;
-      pendingGenerated = null;
-      const current = jobs.find((job) => job.id === id);
-      if (current) mergeJob({ ...current, coverLetter: text });
-      showDetailFeedback('success', 'Cover letter saved');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to save cover letter';
-      letterError = msg;
-      showDetailFeedback('error', msg);
-    } finally {
-      saving = false;
-    }
-  }
-
-  async function writeCoverLetter(): Promise<void> {
-    if (!selected || writing) return;
-    const hasText = Boolean(savedLetter.trim() || letterDraft.trim());
-    if (hasText) {
-      const message = dirty
-        ? 'You have unsaved edits. Write a new cover letter anyway? Your edits stay until you choose the new letter.'
-        : 'Replace the current cover letter with a new one?';
-      if (!window.confirm(message)) return;
-    }
-    letterError = null;
-    try {
-      await requestCoverLetter(selected.id);
-      ignoredServerLetter = null;
-      trackEnqueue = true;
-      queueNotice = null;
-      showDetailFeedback('info', 'Cover letter queued');
-      void refreshQueue();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to write cover letter';
-      letterError = msg;
-      showDetailFeedback('error', msg);
-    }
-  }
-
-  function useGenerated(): void {
-    if (pendingGenerated === null || !selected) return;
-    const text = pendingGenerated;
-    letterDraft = text;
-    savedLetter = text;
-    pendingGenerated = null;
-    ignoredServerLetter = null;
-    jobs = jobs.map((job) => (job.id === selected.id ? { ...job, coverLetter: text } : job));
-  }
-
-  function keepEdits(): void {
-    ignoredServerLetter = pendingGenerated;
-    pendingGenerated = null;
-  }
-
-  async function copyCoverLetter(): Promise<void> {
-    if (!letterDraft) return;
-    const ok = await writeClipboard(letterDraft);
-    if (!ok) return;
-    copied = true;
-    showDetailFeedback('success', 'Copied to clipboard');
-    if (copyTimer) clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => {
-      copied = false;
-    }, 2000);
-  }
-
-  async function writeClipboard(text: string): Promise<boolean> {
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        return true;
-      } catch {
-        // Fall through for plain HTTP, such as a Raspberry Pi on the local network.
-      }
-    }
-    try {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.setAttribute('readonly', '');
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(textarea);
-      return ok;
-    } catch {
-      return false;
-    }
-  }
-
-  function formatWhen(iso: string | null, createdAt: string): string {
-    const raw = iso || createdAt;
-    if (!raw) return '';
-    const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw) ? `${raw.replace(' ', 'T')}Z` : raw;
-    const date = new Date(normalized);
-    if (Number.isNaN(date.getTime())) return raw;
-    const days = Math.floor((Date.now() - date.getTime()) / 86_400_000);
-    if (days < 1) return 'Today';
-    if (days === 1) return 'Yesterday';
-    if (days < 14) return `${days}d ago`;
-    return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-  }
-
-  function sourceLabel(value: string | null): string {
-    switch (value) {
-      case 'greenhouse':
-        return 'Greenhouse';
-      case 'lever':
-        return 'Lever';
-      case 'ashby':
-        return 'Ashby';
-      case 'adzuna':
-        return 'Adzuna';
-      case 'manual':
-        return 'Pasted';
-      default:
-        return value || 'Added';
-    }
-  }
-
-  function statusLabel(value: JobStatus): string {
-    if (value === 'saved') return 'Saved';
-    if (value === 'applied') return 'Applied';
-    if (value === 'passed') return 'Passed';
-    return 'New';
+  function handleCoverQueued(): void {
+    trackEnqueue = true;
+    queueNotice = null;
+    void refreshQueue();
   }
 </script>
 
@@ -635,11 +456,10 @@
   <JobsPageHeader
     lastSearch={queueSummary?.lastSearch ?? null}
     searching={searchRunning}
+    queued={searchQueued}
     onsearching={handleSearchStarted}
-    summary={queueSummary}
     notice={queueNotice}
     error={queueError}
-    {jobs}
   />
 
   <aside class="rail">
@@ -688,12 +508,14 @@
           {#each jobs as job (job.id)}
             <JobListItem
               {job}
-              active={job.id === selectedId}
+              active={job.id === highlightedId}
+              fresh={isFromLatestSearch(job.createdAt, queueSummary?.lastSearch?.createdAt)}
               writing={writingIds.has(job.id)}
-              {formatWhen}
-              {sourceLabel}
-              {statusLabel}
+              busy={statusSaving}
               onselect={selectJob}
+              onsave={(item) => applyStatus(item, 'saved', { advance: false, openNext: false })}
+              onpass={(item) =>
+                applyStatus(item, 'passed', { advance: true, openNext: preferWideLayout() })}
             />
           {/each}
         </ul>
@@ -707,7 +529,7 @@
         <h2 class="onboard__title">Start your pipeline</h2>
         <ol class="onboard__steps">
           <li>
-            <strong>Step 1</strong> — <a href="/profile" data-router-link>Complete Profile</a> (resume, keywords, boards)
+            <strong>Step 1</strong> — <a href="/profile" data-router-link>Complete Profile</a> (resume, job titles, boards)
           </li>
           <li><strong>Step 2</strong> — Tap <strong>Run search</strong> at the top of this page</li>
           <li>
@@ -721,194 +543,19 @@
         <LoadingBlock variant="page" label="Loading role…" />
       </div>
     {:else if selected}
-      <article class="detail">
-        {#if canGoBack}
-          <button class="btn btn--ghost back" type="button" onclick={backToList}>All roles</button>
-        {/if}
-
-        <InlineFeedback
-          tone={detailFeedback?.tone ?? 'info'}
-          message={detailFeedback?.message ?? null}
-          ondismiss={clearDetailFeedback}
+      {#key selected.id}
+        <RoleDetail
+          job={selected}
+          {writing}
+          statusBusy={statusSaving}
+          {canGoBack}
+          onback={backToList}
+          onstatus={(next) => applyStatus(selected, next, { advance: next === 'passed', openNext: true })}
+          onchange={mergeJob}
+          onremove={handleRemoved}
+          onqueued={handleCoverQueued}
         />
-
-        {#if nextAction}
-          <div class="detail__next">
-            <p class="detail__next-text">{nextAction.message}</p>
-            {#if nextAction.primary === 'write'}
-              <button
-                class="btn btn--primary btn--hero"
-                class:btn--busy={writing}
-                type="button"
-                onclick={writeCoverLetter}
-                disabled={writing || saving}
-              >
-                {writing ? 'Writing…' : nextAction.label}
-              </button>
-            {:else if nextAction.primary === 'copy'}
-              <button
-                class="btn btn--primary btn--hero"
-                type="button"
-                onclick={copyCoverLetter}
-                disabled={!letterDraft}
-              >
-                {nextAction.label}
-              </button>
-            {/if}
-          </div>
-        {/if}
-
-        <header class="detail__head">
-          <h1 class="detail__title">{selected.title}</h1>
-          <p class="detail__sub">
-            <span>{selected.company ?? 'Unknown'}</span>
-            {#if selected.location}<span>{selected.location}</span>{/if}
-            <span>{sourceLabel(selected.source)}</span>
-            {#if selected.matchScore > 0}
-              <span>{selected.matchScore} keyword {selected.matchScore === 1 ? 'match' : 'matches'}</span>
-            {/if}
-            {#if selected.appliedAt}
-              <span>Applied {formatWhen(selected.appliedAt, selected.appliedAt)}</span>
-            {/if}
-            {#if selected.url}
-              <a class="detail__link" href={selected.url} target="_blank" rel="noreferrer">View posting</a>
-            {/if}
-          </p>
-          <div class="segment" role="group" aria-label="Role status">
-            <button type="button" aria-pressed={selected.status === 'saved'} onclick={() => setStatus('saved')} disabled={statusSaving}>
-              Save
-            </button>
-            <button type="button" aria-pressed={selected.status === 'applied'} onclick={() => setStatus('applied')} disabled={statusSaving}>
-              Applied
-            </button>
-            <button type="button" aria-pressed={selected.status === 'passed'} onclick={() => setStatus('passed')} disabled={statusSaving}>
-              Pass
-            </button>
-          </div>
-        </header>
-
-        {#key selected.id}
-          <div class="detail__section description">
-            <details class="description__details" open={descriptionOpen || detailsDirty}>
-              <summary>Description</summary>
-              <textarea
-                class="detail__editor field__input"
-                aria-label="Description"
-                bind:value={descriptionDraft}
-                placeholder="Paste the role description. Cover letters use this text."
-              ></textarea>
-            </details>
-          </div>
-
-          <section class="detail__section notes">
-            <label class="field notes__field">
-              <span class="field__label">Notes</span>
-              <textarea
-                class="detail__editor detail__editor--notes field__input"
-                aria-label="Notes"
-                bind:value={notesDraft}
-                placeholder="Interview times, contacts, follow-ups."
-              ></textarea>
-            </label>
-            <div class="notes__actions">
-              {#if detailsDirty}
-                <button
-                  class="btn btn--primary"
-                  class:btn--busy={detailsSaving}
-                  type="button"
-                  onclick={saveDetails}
-                  disabled={detailsSaving}
-                >
-                  {detailsSaving ? 'Saving…' : 'Save details'}
-                </button>
-              {/if}
-              <button class="btn btn--text" type="button" onclick={removeRole} disabled={deleting || detailsSaving}>
-                {deleting ? 'Deleting…' : 'Delete role'}
-              </button>
-            </div>
-          </section>
-        {/key}
-
-        <section class="detail__section letter">
-          <header class="letter__bar letter__bar--desktop">
-            <p class="letter__state">{letterState}</p>
-            <div class="letter__actions">
-              {#if nextAction?.primary !== 'write'}
-                <button
-                  class="btn btn--primary"
-                  class:btn--busy={writing}
-                  type="button"
-                  onclick={writeCoverLetter}
-                  disabled={writing || saving}
-                >
-                  {writing ? 'Writing…' : savedLetter.trim() ? 'Write again' : 'Write cover letter'}
-                </button>
-              {/if}
-              {#if dirty}
-                <button
-                  class="btn btn--ghost"
-                  class:btn--busy={saving}
-                  type="button"
-                  onclick={saveCoverLetter}
-                  disabled={saving}
-                >
-                  {saving ? 'Saving…' : 'Save edits'}
-                </button>
-              {/if}
-              {#if nextAction?.primary !== 'copy' && letterDraft.trim()}
-                <button class="btn btn--text" type="button" onclick={copyCoverLetter} disabled={!letterDraft}>
-                  {copied ? 'Copied' : 'Copy'}
-                </button>
-              {/if}
-            </div>
-          </header>
-
-          {#if pendingGenerated}
-            <div class="banner">
-              <p>A new cover letter is ready. Your unsaved edits are still in the editor.</p>
-              <div class="banner__actions">
-                <button class="btn btn--primary" type="button" onclick={useGenerated}>Use new letter</button>
-                <button class="btn btn--text" type="button" onclick={keepEdits}>Keep my edits</button>
-              </div>
-            </div>
-          {/if}
-
-          {#if letterError}
-            <p class="form-error" role="alert">{letterError}</p>
-          {/if}
-
-          {#if writing}
-            <p class="letter__empty">Writing a cover letter from your resume…</p>
-          {:else if !savedLetter.trim() && !letterDraft.trim()}
-            <p class="letter__empty">No cover letter yet. Write one when you want to apply.</p>
-          {/if}
-          <textarea class="letter__input field__input" aria-label="Cover letter" bind:value={letterDraft}></textarea>
-        </section>
-
-        <div class="detail__dock" aria-label="Cover letter actions">
-          <button
-            class="btn btn--primary"
-            class:btn--busy={writing}
-            type="button"
-            onclick={writeCoverLetter}
-            disabled={writing || saving}
-          >
-            {writing ? 'Writing…' : 'Write'}
-          </button>
-          <button
-            class="btn btn--ghost"
-            class:btn--busy={saving}
-            type="button"
-            onclick={saveCoverLetter}
-            disabled={!dirty || saving}
-          >
-            Save
-          </button>
-          <button class="btn btn--text" type="button" onclick={copyCoverLetter} disabled={!letterDraft}>
-            {copied ? 'Copied' : 'Copy'}
-          </button>
-        </div>
-      </article>
+      {/key}
     {:else}
       <div class="reader__empty">
         <p>Select a role to read the description and cover letter.</p>
@@ -1027,216 +674,6 @@
     font-weight: 500;
   }
 
-  .detail {
-    max-width: 680px;
-    margin: 0 auto;
-    padding: 28px 32px 72px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .detail__next {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px 16px;
-    border-radius: var(--radius-lg);
-    background: var(--surface-raised);
-    border: 1px solid var(--separator);
-  }
-
-  .detail__next-text {
-    margin: 0;
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--ink);
-    line-height: 1.4;
-  }
-
-  .detail__head {
-    margin: 0;
-    padding-bottom: 16px;
-    border-bottom: 1px solid var(--separator);
-  }
-
-  .detail__section {
-    padding: 16px 0;
-    border-bottom: 1px solid var(--separator);
-  }
-
-  .detail__section.letter {
-    border-bottom: none;
-    padding-bottom: 0;
-  }
-
-  .back {
-    display: none;
-    width: 100%;
-    margin-bottom: 4px;
-    justify-content: center;
-  }
-
-  .description__details {
-    margin: 0;
-  }
-
-  .detail__title {
-    margin: 0;
-    font-size: 28px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    line-height: 1.2;
-  }
-
-  .detail__sub {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 14px;
-    margin: 8px 0 0;
-    color: var(--ink-muted);
-    font-size: 14px;
-  }
-
-  .detail__link {
-    color: var(--ink);
-    text-underline-offset: 2px;
-  }
-
-  .segment {
-    display: inline-flex;
-    margin-top: 16px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-
-  .segment button {
-    padding: 5px 12px;
-    border: none;
-    border-right: 1px solid var(--border-strong);
-    background: var(--surface);
-    color: var(--ink-muted);
-    font-size: 13px;
-    cursor: pointer;
-  }
-
-  .segment button:last-child {
-    border-right: none;
-  }
-
-  .segment button:hover:not(:disabled) {
-    background: var(--surface-sunken);
-    color: var(--ink);
-  }
-
-  .segment button[aria-pressed='true'] {
-    background: var(--accent);
-    color: #ffffff;
-  }
-
-  .segment button:disabled {
-    cursor: default;
-  }
-
-  .segment button:focus-visible {
-    outline: 1px solid var(--ink);
-    outline-offset: -2px;
-  }
-
-  .description summary,
-  .description__details summary {
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--ink);
-  }
-
-  .detail__editor {
-    display: block;
-    width: 100%;
-    min-height: 140px;
-    margin-top: 10px;
-    resize: vertical;
-    line-height: 1.55;
-    font-size: 15px;
-    background: var(--surface-raised);
-  }
-
-  .detail__editor--notes {
-    min-height: 88px;
-  }
-
-  .notes__field {
-    margin-bottom: 8px;
-  }
-
-  .notes__actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .letter__empty {
-    margin: 10px 0 0;
-    color: var(--ink-faint);
-    font-size: 14px;
-  }
-
-  .letter__bar {
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    align-items: center;
-  }
-
-  .letter__state {
-    margin: 0;
-    color: var(--ink-muted);
-    font-size: 13px;
-  }
-
-  .letter__actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .letter__input {
-    display: block;
-    width: 100%;
-    min-height: 280px;
-    margin-top: 14px;
-    resize: vertical;
-    line-height: 1.65;
-    font-size: 15px;
-    background: var(--surface-raised);
-  }
-
-  .banner {
-    margin-top: 16px;
-    padding: 2px 0 2px 12px;
-    border-left: 2px solid var(--accent);
-  }
-
-  .banner p {
-    margin: 0 0 8px;
-    font-size: 14px;
-  }
-
-  .banner__actions {
-    display: flex;
-    gap: 4px;
-    align-items: center;
-  }
-
-  .form-error {
-    margin-top: 12px;
-  }
-
   @media (max-width: 800px) {
     .workspace {
       grid-template-columns: 1fr;
@@ -1251,18 +688,6 @@
       flex: none;
     }
 
-    .back {
-      display: flex;
-    }
-
-    .letter__bar--desktop {
-      display: none;
-    }
-
-    .detail {
-      padding: 16px 16px 88px;
-    }
-
     .workspace:not(.show-reader) .reader {
       display: none;
     }
@@ -1273,14 +698,6 @@
 
     .workspace.show-reader .reader {
       grid-column: 1;
-    }
-
-    .detail__title {
-      font-size: 24px;
-    }
-
-    .letter__bar {
-      flex-direction: column;
     }
   }
 </style>

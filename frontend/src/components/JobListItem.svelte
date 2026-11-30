@@ -1,66 +1,71 @@
 <script lang="ts">
-  import type { Job, JobStatus } from '../lib/api';
+  import type { Job } from '../lib/api';
+  import { formatMatchReason, statusLabel } from '../lib/searchPresentation';
 
   interface Props {
     job: Job;
     active: boolean;
+    fresh: boolean;
     writing: boolean;
-    formatWhen: (postedAt: string | null, createdAt: string) => string;
-    sourceLabel: (value: string | null) => string;
-    statusLabel: (value: JobStatus) => string;
+    busy: boolean;
     onselect: (id: number) => void;
+    onsave: (job: Job) => void;
+    onpass: (job: Job) => void;
   }
 
-  let { job, active, writing, formatWhen, sourceLabel, statusLabel, onselect }: Props = $props();
+  let { job, active, fresh, writing, busy, onselect, onsave, onpass }: Props = $props();
 
-  const hasLetter = $derived(Boolean((job.coverLetter ?? '').trim()));
-  const letterLabel = $derived(
-    writing ? 'Writing cover letter…' : hasLetter ? 'Cover letter ready' : 'Needs cover letter'
-  );
-  const statusHint = $derived(job.status !== 'new' ? statusLabel(job.status) : null);
+  const reason = $derived(formatMatchReason(job.matchReasons));
+  const place = $derived.by(() => {
+    const company = job.company?.trim() || 'Unknown company';
+    const location = job.location?.trim();
+    const parts = [location ? `${company} · ${location}` : company];
+    if (job.status !== 'new') parts.push(statusLabel(job.status));
+    return parts.join(' · ');
+  });
+  const showWriting = $derived(writing && job.status !== 'new');
 </script>
 
-<li>
-  <button class="jobitem" class:active type="button" onclick={() => onselect(job.id)}>
-    <span class="jobitem__title">{job.title}</span>
-    <span class="jobitem__company">{job.company ?? 'Unknown'}</span>
-    <span class="jobitem__meta">
-      {letterLabel}
-      {#if job.status === 'new' && job.matchScore > 0}
-        · {job.matchScore} keyword {job.matchScore === 1 ? 'match' : 'matches'}
-      {/if}
-      {#if statusHint}
-        · {statusHint}
-      {/if}
+<li id="role-{job.id}" class="jobitem" class:active aria-current={active ? 'true' : undefined}>
+  <button class="jobitem__open" type="button" onclick={() => onselect(job.id)}>
+    <span class="jobitem__title">
+      {job.title}
+      {#if fresh}<span class="jobitem__new">New</span>{/if}
     </span>
-    <span class="jobitem__sub">
-      {job.location || 'Location unknown'} · {formatWhen(job.postedAt, job.createdAt)} · {sourceLabel(job.source)}
-    </span>
+    <span class="jobitem__company">{place}</span>
+    {#if showWriting}
+      <span class="jobitem__reason">Writing cover letter…</span>
+    {:else if reason}
+      <span class="jobitem__reason">{reason}</span>
+    {/if}
   </button>
+  <div class="jobitem__actions">
+    <button
+      class="jobitem__action"
+      type="button"
+      disabled={busy || job.status === 'saved'}
+      aria-label="Save {job.title}"
+      onclick={() => onsave(job)}
+    >
+      Save
+    </button>
+    <button
+      class="jobitem__action"
+      type="button"
+      disabled={busy || job.status === 'passed'}
+      aria-label="Pass {job.title}"
+      onclick={() => onpass(job)}
+    >
+      Pass
+    </button>
+  </div>
 </li>
 
 <style>
   .jobitem {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    width: 100%;
-    text-align: left;
-    font: inherit;
-    padding: 12px 14px 12px 11px;
-    border: none;
-    border-left: 3px solid transparent;
+    position: relative;
     border-bottom: 1px solid var(--separator);
-    border-radius: 0;
-    background: transparent;
-    cursor: pointer;
-    transition: background-color 100ms ease-out;
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .jobitem:hover {
-      background: var(--surface-sunken);
-    }
+    border-left: 3px solid transparent;
   }
 
   .jobitem.active {
@@ -68,7 +73,31 @@
     background: var(--accent-soft);
   }
 
-  .jobitem:focus-visible {
+  .jobitem__open {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    padding: 8px 12px 8px 9px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .jobitem__open:hover {
+      background: var(--surface-sunken);
+    }
+
+    .jobitem.active .jobitem__open:hover {
+      background: transparent;
+    }
+  }
+
+  .jobitem__open:focus-visible {
     outline: 1px solid var(--ink);
     outline-offset: -1px;
   }
@@ -80,21 +109,90 @@
     line-height: 1.25;
   }
 
-  .jobitem__company {
-    font-size: 14px;
-    color: var(--ink-muted);
+  .jobitem__new {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    vertical-align: 1px;
   }
 
-  .jobitem__meta {
+  .jobitem.active .jobitem__new {
+    background: var(--surface);
+  }
+
+  .jobitem__company {
+    font-size: 13px;
+    color: var(--ink-muted);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .jobitem__reason {
     font-size: 13px;
     font-weight: 500;
     color: var(--ink);
-    line-height: 1.35;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  .jobitem__sub {
+  .jobitem__actions {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    z-index: 1;
+    display: flex;
+    gap: 4px;
+  }
+
+  .jobitem__action {
+    font: inherit;
     font-size: 12px;
-    color: var(--ink-faint);
-    line-height: 1.35;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 4px 8px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--ink);
+    cursor: pointer;
+  }
+
+  .jobitem__action:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .jobitem__action:focus-visible {
+    outline: 1px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .jobitem__actions {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .jobitem:hover .jobitem__actions,
+    .jobitem:focus-within .jobitem__actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+
+  @media (max-width: 800px) {
+    .jobitem__open {
+      padding-right: 112px;
+    }
   }
 </style>

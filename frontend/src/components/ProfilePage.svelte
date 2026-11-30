@@ -15,7 +15,9 @@
   let saving = $state(false);
   let error = $state<string | null>(null);
   let savedNote = $state<string | null>(null);
-  let keywordsText = $state('');
+  let titlesText = $state('');
+  let skillsText = $state('');
+  let excludeText = $state('');
   let locationsText = $state('');
   let resume = $state('');
   let boards = $state<BoardInput[]>([]);
@@ -23,12 +25,12 @@
 
   const readiness = $derived.by(() => {
     const hasResume = resume.trim().length > 0;
-    const hasKeywords = splitList(keywordsText).length > 0;
+    const hasTitles = splitList(titlesText).length > 0;
     const hasBoards = boards.some((b) => b.companyName.trim() && b.boardToken.trim());
-    const readyForSearch = hasKeywords && hasBoards;
-    const steps = [hasResume, hasKeywords, hasBoards];
+    const readyForSearch = hasTitles && hasBoards;
+    const steps = [hasResume, hasTitles, hasBoards];
     const doneCount = steps.filter(Boolean).length;
-    return { hasResume, hasKeywords, hasBoards, readyForSearch, doneCount };
+    return { hasResume, hasTitles, hasBoards, readyForSearch, doneCount };
   });
 
   onMount(() => {
@@ -56,7 +58,9 @@
   }
 
   function applyProfile(profile: Profile): void {
-    keywordsText = profile.keywords.join(', ');
+    titlesText = profile.titleTerms.join(', ');
+    skillsText = profile.skills.join(', ');
+    excludeText = profile.excludeTerms.join(', ');
     locationsText = profile.locations.join(', ');
     resume = profile.resume;
     searchCadence = profile.searchCadence;
@@ -72,7 +76,9 @@
   function payload(): Omit<Profile, 'configured'> {
     return {
       resume,
-      keywords: splitList(keywordsText),
+      titleTerms: splitList(titlesText),
+      skills: splitList(skillsText),
+      excludeTerms: splitList(excludeText),
       locations: splitList(locationsText),
       boards: boards.filter((board) => board.companyName.trim() || board.boardToken.trim()),
       searchCadence,
@@ -124,12 +130,37 @@
         <p class="form-group__sub">Save here, then run search from Jobs, or let it run once a day.</p>
 
         <label class="field">
-          <span class="field__label">Keywords</span>
+          <span class="field__label">Job titles</span>
+          <span class="field__hint">Roles are saved only if the title matches one of these.</span>
           <input
             class="field__input"
             type="text"
-            bind:value={keywordsText}
-            placeholder="backend, typescript, product"
+            bind:value={titlesText}
+            placeholder="frontend engineer, product designer"
+            disabled={saving}
+          />
+        </label>
+
+        <label class="field">
+          <span class="field__label">Skills</span>
+          <span class="field__hint">Used to rank matches.</span>
+          <input
+            class="field__input"
+            type="text"
+            bind:value={skillsText}
+            placeholder="typescript, react"
+            disabled={saving}
+          />
+        </label>
+
+        <label class="field">
+          <span class="field__label">Exclude</span>
+          <span class="field__hint">Skip roles with these words in the title, e.g. intern, manager.</span>
+          <input
+            class="field__input"
+            type="text"
+            bind:value={excludeText}
+            placeholder="intern, manager"
             disabled={saving}
           />
         </label>
@@ -154,6 +185,9 @@
         </label>
 
         <BoardEditor boards={boards} disabled={saving} onchange={(next) => (boards = next)} />
+        <p class="profile__adzuna">
+          To search beyond these boards, set <code>ADZUNA_APP_ID</code> and <code>ADZUNA_APP_KEY</code> on the server.
+        </p>
       </section>
 
       {#if error}
@@ -218,6 +252,18 @@
   .profile :global(.form-group__title) {
     font-size: 18px;
     font-weight: 600;
+  }
+
+  .profile__adzuna {
+    margin: 0 0 16px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--ink-faint);
+  }
+
+  .profile__adzuna code {
+    font-family: var(--font-mono);
+    font-size: 12px;
   }
 
   @media (max-width: 800px) {

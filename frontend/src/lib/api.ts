@@ -22,8 +22,15 @@ export interface Job {
   postedAt: string | null;
   status: JobStatus;
   matchScore: number;
+  matchReasons: MatchReasons | null;
   notes: string;
   appliedAt: string | null;
+}
+
+export interface MatchReasons {
+  titleTerm: string | null;
+  skills: string[];
+  location: string | null;
 }
 
 export interface JobFacets {
@@ -71,7 +78,9 @@ export interface BoardInput {
 
 export interface Profile {
   resume: string;
-  keywords: string[];
+  titleTerms: string[];
+  skills: string[];
+  excludeTerms: string[];
   locations: string[];
   boards: BoardInput[];
   searchCadence: SearchCadence;
@@ -80,10 +89,14 @@ export interface Profile {
 
 export interface SourceSummary {
   source: string;
+  company: string;
   fetched: number;
-  saved: number;
-  skipped: number;
+  /** Null when the stored run predates title matching. */
+  matched: number | null;
+  added: number;
+  alreadyHad: number;
   errors: number;
+  errorMessage: string | null;
 }
 
 export interface SearchRun {
@@ -184,9 +197,35 @@ function normalizeJob(raw: unknown): Job {
     postedAt: readString(record.posted_at) ?? readString(record.postedAt),
     status: normalizeStatus(record.status),
     matchScore: readCount(record.match_score ?? record.matchScore),
+    matchReasons: normalizeMatchReasons(record.match_reasons ?? record.matchReasons),
     notes: readString(record.notes) ?? '',
     appliedAt: readString(record.applied_at) ?? readString(record.appliedAt),
   };
+}
+
+function normalizeMatchReasons(raw: unknown): MatchReasons | null {
+  let value = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      value = JSON.parse(trimmed) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  const titleTerm = readString(record.titleTerm) ?? readString(record.title_term);
+  const location = readString(record.location);
+  const skills = readStringList(record.skills);
+  const reasons: MatchReasons = {
+    titleTerm: titleTerm?.trim() || null,
+    skills,
+    location: location?.trim() || null,
+  };
+  if (!reasons.titleTerm && reasons.skills.length === 0 && !reasons.location) return null;
+  return reasons;
 }
 
 function normalizeFacets(raw: unknown): JobFacets {
@@ -317,12 +356,17 @@ function normalizeSearchRun(raw: unknown): SearchRun | null {
   return {
     summaries: summaries.map((item) => {
       const row = (item ?? {}) as Record<string, unknown>;
+      const company = readString(row.company)?.trim() ?? '';
+      const errorMessage = readString(row.errorMessage) ?? readString(row.error_message);
       return {
         source: typeof row.source === 'string' ? row.source : 'unknown',
+        company,
         fetched: readCount(row.fetched),
-        saved: readCount(row.saved),
-        skipped: readCount(row.skipped),
+        matched: 'matched' in row ? readCount(row.matched) : null,
+        added: 'added' in row ? readCount(row.added) : readCount(row.saved),
+        alreadyHad: 'alreadyHad' in row ? readCount(row.alreadyHad) : 0,
         errors: readCount(row.errors),
+        errorMessage: errorMessage?.trim() || null,
       };
     }),
     notes: Array.isArray(record.notes)
@@ -364,17 +408,30 @@ function normalizeQueueSummary(raw: unknown): QueueSummary {
   };
 }
 
-function normalizeProfile(raw: unknown): Profile {
+function readStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim());
+}
+
+function normalizeProfile(
+  raw: unknown,
+  previous?: Pick<Profile, 'skills' | 'excludeTerms'>
+): Profile {
   const record = (raw ?? {}) as Record<string, unknown>;
   const boards = Array.isArray(record.boards) ? record.boards : [];
+  const titleTerms = readStringList(record.titleTerms ?? record.title_terms);
+  const legacyKeywords = readStringList(record.keywords);
   return {
     resume: readString(record.resume) ?? '',
-    keywords: Array.isArray(record.keywords)
-      ? record.keywords.filter((item): item is string => typeof item === 'string')
-      : [],
-    locations: Array.isArray(record.locations)
-      ? record.locations.filter((item): item is string => typeof item === 'string')
-      : [],
+    titleTerms: titleTerms.length > 0 ? titleTerms : legacyKeywords,
+    skills: 'skills' in record ? readStringList(record.skills) : (previous?.skills ?? []),
+    excludeTerms:
+      'excludeTerms' in record || 'exclude_terms' in record
+        ? readStringList(record.excludeTerms ?? record.exclude_terms)
+        : (previous?.excludeTerms ?? []),
+    locations: readStringList(record.locations),
     boards: boards.map((item) => {
       const row = (item ?? {}) as Record<string, unknown>;
       const source = row.source === 'lever' || row.source === 'ashby' ? row.source : 'greenhouse';
@@ -459,8 +516,14 @@ export async function fetchProfile(): Promise<Profile> {
 
 export async function saveProfile(profile: Omit<Profile, 'configured'>): Promise<Profile> {
   try {
-    const { data } = await client.put<{ profile?: unknown }>('/profile', profile);
-    return normalizeProfile(data.profile);
+    const { data } = await client.put<{ profile?: unknown }>('/profile', {
+      ...profile,
+      keywords: profile.titleTerms,
+    });
+    return normalizeProfile(data.profile, {
+      skills: profile.skills,
+      excludeTerms: profile.excludeTerms,
+    });
   } catch (error) {
     throw new Error(extractErrorMessage(error, 'Failed to save search settings'));
   }

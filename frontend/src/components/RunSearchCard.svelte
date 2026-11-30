@@ -1,27 +1,38 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { fetchProfile, runSearch, type Profile, type SearchCadence, type SearchRun } from '../lib/api';
+  import { onMount, type Snippet } from 'svelte';
+  import { fetchProfile, runSearch, type SearchCadence, type SearchRun } from '../lib/api';
   import { ROUTES } from '../lib/routes';
-  import LoadingBlock from './LoadingBlock.svelte';
-  import InlineFeedback from './InlineFeedback.svelte';
+  import { describeSearch, publicError } from '../lib/searchPresentation';
 
   interface Props {
     lastSearch: SearchRun | null;
     searching: boolean;
+    queued: boolean;
+    notice: string | null;
+    error: string | null;
     onsearching: () => void;
-    variant?: 'compact' | 'hero';
+    details?: Snippet;
   }
 
-  let { lastSearch, searching, onsearching, variant = 'compact' }: Props = $props();
+  let { lastSearch, searching, queued, notice, error, onsearching, details }: Props = $props();
 
-  let profileConfigured = $state<boolean | null>(null);
+  let ready = $state<boolean | null>(null);
   let searchCadence = $state<SearchCadence>('off');
-  let running = $state(false);
-  let error = $state<string | null>(null);
-  let successMessage = $state<string | null>(null);
+  let companyCount = $state(0);
+  let starting = $state(false);
+  let runError = $state<string | null>(null);
 
-  const busy = $derived(searching || running);
-  const isHero = $derived(variant === 'hero');
+  const busy = $derived(searching || queued || starting);
+  const shownError = $derived(publicError(runError ?? error));
+  const status = $derived(
+    describeSearch({
+      run: lastSearch,
+      searching,
+      queued: queued || starting,
+      ready,
+      companyCount,
+    })
+  );
 
   onMount(() => {
     void loadConfigured();
@@ -29,169 +40,115 @@
 
   async function loadConfigured(): Promise<void> {
     try {
-      const profile: Profile = await fetchProfile();
-      profileConfigured = canSearch(profile);
+      const profile = await fetchProfile();
+      const boards = profile.boards.filter((board) => board.companyName.trim() && board.boardToken.trim());
+      ready = profile.titleTerms.length > 0 && boards.length > 0;
+      companyCount = boards.length;
       searchCadence = profile.searchCadence;
     } catch {
-      profileConfigured = false;
+      ready = false;
+      companyCount = 0;
     }
-  }
-
-  function canSearch(profile: Profile): boolean {
-    const hasKeywords = profile.keywords.length > 0;
-    const hasBoards = profile.boards.some((b) => b.companyName.trim() && b.boardToken.trim());
-    return hasKeywords && hasBoards;
-  }
-
-  function lastSearchSummary(run: SearchRun | null): string | null {
-    if (!run) return null;
-    const saved = run.summaries.reduce((sum, row) => sum + row.saved, 0);
-    if (saved === 0) return 'Last search found no new roles to add.';
-    return `Last search added ${saved} role${saved === 1 ? '' : 's'}.`;
   }
 
   async function run(): Promise<void> {
     if (busy) return;
-    error = null;
-    successMessage = null;
-    running = true;
+    runError = null;
+    starting = true;
     try {
       await runSearch();
-      successMessage = 'Search queued.';
       onsearching();
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Failed to start search';
-    } finally {
-      running = false;
+      starting = false;
+      runError = err instanceof Error ? err.message : 'Failed to start search';
     }
   }
 
-  function clearSuccess(): void {
-    successMessage = null;
-  }
+  $effect(() => {
+    if (searching || queued) starting = false;
+  });
 </script>
 
-<div class="search-card" class:search-card--hero={isHero}>
-  {#if isHero}
-    <p class="search-card__label">Run search on your saved boards</p>
-    {#if profileConfigured === null}
-      <LoadingBlock variant="inline" label="Checking profile…" />
-    {:else if profileConfigured === false}
-      <p class="search-card__hint">
-        <a href={ROUTES.profile} data-router-link>Finish Profile</a> — add keywords and company boards first.
-      </p>
-    {:else if searching}
-      <p class="search-card__hint">Searching your boards now…</p>
-    {:else}
-      <p class="search-card__hint">Uses keywords and boards from Profile.</p>
+<div class="search-run">
+  <button
+    class="btn btn--primary search-run__button"
+    class:btn--busy={busy}
+    type="button"
+    onclick={run}
+    disabled={busy || ready !== true}
+  >
+    Run search
+  </button>
+  <div class="search-run__status">
+    <p class="search-run__line">
+      {#if status.message}<span>{status.message}</span>{/if}
+      {#if status.linkLabel}
+        {' '}
+        <a href={ROUTES.profile} data-router-link>{status.linkLabel}</a>
+      {/if}
+    </p>
+    {#if details}
+      {@render details()}
     {/if}
-    <button
-      class="btn btn--primary btn--hero"
-      class:btn--busy={busy}
-      type="button"
-      onclick={run}
-      disabled={busy || profileConfigured !== true}
-    >
-      {busy ? 'Starting…' : searching ? 'Searching…' : 'Run search'}
-    </button>
-  {:else}
-    <div class="search-card__row">
-      <div>
-        <p class="search-card__label">Search company boards</p>
-        {#if profileConfigured === null}
-          <LoadingBlock variant="inline" label="Checking profile…" />
-        {:else if profileConfigured === false}
-          <p class="search-card__hint">
-            <a href={ROUTES.profile} data-router-link>Set up Profile</a> first.
-          </p>
-        {:else if searching}
-          <p class="search-card__hint">Searching…</p>
-        {:else}
-          <p class="search-card__hint">Uses your saved keywords and boards.</p>
-        {/if}
-      </div>
-      <button
-        class="btn btn--primary"
-        class:btn--busy={busy}
-        type="button"
-        onclick={run}
-        disabled={busy || profileConfigured !== true}
-      >
-        {busy ? 'Starting…' : 'Run search'}
-      </button>
-    </div>
-  {/if}
-  {#if searchCadence === 'daily' && !searching}
-    <p class="search-card__meta">Runs once a day while ApplyPipe is open.</p>
-  {/if}
-  {#if lastSearchSummary(lastSearch) && !searching}
-    <p class="search-card__meta">{lastSearchSummary(lastSearch)}</p>
-  {/if}
-  <InlineFeedback tone="success" message={successMessage} ondismiss={clearSuccess} />
-  {#if error}
-    <p class="form-error search-card__error" role="alert">{error}</p>
-  {/if}
+    {#if searchCadence === 'daily' && !searching && !queued && !starting}
+      <p class="search-run__daily">Runs once a day while the worker process is running.</p>
+    {/if}
+    {#if notice}
+      <p class="search-run__note">{notice}</p>
+    {/if}
+    {#if shownError}
+      <p class="form-error search-run__error" role="alert">{shownError}</p>
+    {/if}
+  </div>
 </div>
 
 <style>
-  .search-card {
-    padding: 10px 0 12px;
-    border-bottom: 1px solid var(--separator);
+  .search-run {
+    display: contents;
   }
 
-  .search-card--hero {
-    padding: 16px;
-    border: 1px solid var(--separator);
-    border-radius: var(--radius-lg);
-    background: var(--surface-raised);
-    border-bottom: 1px solid var(--separator);
+  .search-run__button {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+  }
+
+  .search-run__status {
+    grid-column: 1 / -1;
+    grid-row: 2;
     display: flex;
-    flex-direction: column;
-    gap: 10px;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    min-width: 0;
   }
 
-  .search-card--hero .search-card__label {
-    font-size: 14px;
-  }
-
-  .search-card__row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px;
-  }
-
-  .search-card__label {
+  .search-run__line {
     margin: 0;
     font-size: 13px;
-    font-weight: 600;
-    color: var(--ink);
-  }
-
-  .search-card__hint {
-    margin: 4px 0 0;
-    font-size: 13px;
+    line-height: 1.35;
     color: var(--ink-muted);
-    line-height: 1.45;
+    min-height: 1.35em;
   }
 
-  .search-card--hero .search-card__hint {
-    margin: 0;
-  }
-
-  .search-card__hint a {
+  .search-run__line a {
     color: var(--ink);
     font-weight: 600;
     text-underline-offset: 2px;
   }
 
-  .search-card__meta {
+  .search-run__daily,
+  .search-run__note,
+  .search-run__error {
+    flex: 1 0 100%;
     margin: 0;
     font-size: 13px;
-    color: var(--ink-muted);
+    line-height: 1.35;
   }
 
-  .search-card__error {
-    margin: 0;
+  .search-run__daily,
+  .search-run__note {
+    color: var(--ink-faint);
   }
 </style>

@@ -200,6 +200,13 @@ textarea {
   font-weight: 600;
 }
 
+.field__hint {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--ink-faint);
+}
+
 .field__input,
 .control {
   font-size: 14px;

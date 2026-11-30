@@ -3,7 +3,7 @@
 
   interface Readiness {
     hasResume: boolean;
-    hasKeywords: boolean;
+    hasTitles: boolean;
     hasBoards: boolean;
     readyForSearch: boolean;
     doneCount: number;
@@ -15,6 +15,8 @@
 
   let { readiness }: Props = $props();
 
+  const complete = $derived(readiness.doneCount === 3);
+
   const steps = $derived([
     {
       title: 'Resume',
@@ -22,9 +24,9 @@
       detail: 'Used when you write cover letters.',
     },
     {
-      title: 'Keywords',
-      done: readiness.hasKeywords,
-      detail: 'What roles to look for on company boards.',
+      title: 'Job titles',
+      done: readiness.hasTitles,
+      detail: 'Roles are saved only if the title matches.',
     },
     {
       title: 'Company boards',
@@ -34,24 +36,23 @@
   ]);
 </script>
 
-<ol class="steps" aria-label="Profile setup">
-  {#each steps as step, index (step.title)}
-    <li class="step" class:step--done={step.done}>
-      <span class="step__check" aria-hidden="true">{step.done ? '✓' : index + 1}</span>
-      <div class="step__body">
-        <p class="step__title">Step {index + 1} — {step.title}</p>
-        <p class="step__detail">{step.detail}</p>
-      </div>
-    </li>
-  {/each}
-</ol>
-
-{#if readiness.readyForSearch}
+{#if complete}
   <p class="steps__ready">
-    Profile is ready for search.
+    Resume, job titles, and company boards are set.
     <a class="btn btn--ghost steps__link" href={ROUTES.jobs} data-router-link>Go to Jobs</a>
   </p>
 {:else}
+  <ol class="steps" aria-label="Profile setup">
+    {#each steps as step, index (step.title)}
+      <li class="step" class:step--done={step.done}>
+        <span class="step__check" aria-hidden="true">{step.done ? '✓' : index + 1}</span>
+        <div class="step__body">
+          <p class="step__title">Step {index + 1} — {step.title}</p>
+          <p class="step__detail">{step.detail}</p>
+        </div>
+      </li>
+    {/each}
+  </ol>
   <p class="steps__progress">{readiness.doneCount} of 3 steps complete</p>
 {/if}
 
@@ -126,6 +127,10 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+  }
+
+  .steps__ready {
+    margin-bottom: 16px;
   }
 
   .steps__link {
