@@ -50,6 +50,7 @@ export interface QueueService {
   leaseNextJob(workerId: string): Promise<QueueItem | null>;
   completeJob(queueId: number, result?: unknown): Promise<void>;
   failJob(queueId: number, errorMessage: string, maxAttempts?: number): Promise<{ final: boolean }>;
+  dropPendingFitChecks(userId: number): Promise<void>;
   getQueueSummary(userId: number): Promise<QueueSummary>;
   latestTaskCreatedAt(userId: number, type: string): Promise<string | null>;
 }
@@ -240,6 +241,17 @@ export function createQueueService(db: sqlite3.Database): QueueService {
         error: errorMessage,
       });
       return { final };
+    },
+
+    dropPendingFitChecks: async (userId: number): Promise<void> => {
+      await run(
+        db,
+        `DELETE FROM job_queue
+         WHERE user_id = ?
+           AND status = 'PENDING'
+           AND json_extract(job_data, '$.type') = 'fit_check'`,
+        [userId]
+      );
     },
 
     getQueueSummary: async (userId: number): Promise<QueueSummary> => {

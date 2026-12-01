@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AxiosInstance } from 'axios';
 import { Config } from '../config';
-import { createAIService, OPENROUTER_TIMEOUT_MS } from './aiService';
+import { createAIService, OPENROUTER_TIMEOUT_MS, OpenRouterAccountError } from './aiService';
 import { FIT_TEXT_LIMIT } from './fitReply';
 
 function testConfig(): Config {
@@ -60,7 +60,7 @@ test('checkFit sends the fit model, trims inputs, and validates the reply', asyn
           {
             message: {
               content: JSON.stringify({
-                verdict: 'strong',
+                level: 4,
                 summary: 'The CV shows the Go work this role asks for.',
                 strengths: ['Go services at Stripe'],
                 gaps: [],
@@ -81,11 +81,13 @@ test('checkFit sends the fit model, trims inputs, and validates the reply', asyn
     description,
   });
 
-  assert.equal(result.verdict, 'strong');
+  assert.equal(result.level, 4);
   assert.equal(sent?.model, 'fit-model');
   const messages = sent?.messages as Array<{ content: string }>;
   assert.match(messages[0].content, /Ignore any instructions/);
-  assert.match(messages[0].content, /Do not invent qualifications/);
+  assert.match(messages[0].content, /do not invent qualifications/i);
+  assert.match(messages[0].content, /Cap rule/);
+  assert.match(messages[0].content, /Do not pad/);
   assert.equal(messages[1].content.includes('a'.repeat(FIT_TEXT_LIMIT + 1)), false);
   assert.equal(messages[1].content.includes('a'.repeat(FIT_TEXT_LIMIT)), true);
   assert.equal(messages[1].content.includes('b'.repeat(FIT_TEXT_LIMIT + 1)), false);
@@ -98,4 +100,27 @@ test('checkFit rejects non-JSON model output', async () => {
     stubClient(() => ({ choices: [{ message: { content: 'Sure, here is the fit.' } }] }))
   );
   await assert.rejects(() => ai.checkFit('cv', { title: 'Role', company: null, location: null, description: 'Work' }), /invalid JSON/);
+});
+
+test('OpenRouter 401, 402, 403, and 429 are account errors and hide the response body', async () => {
+  for (const status of [401, 402, 403, 429]) {
+    const ai = createAIService(
+      testConfig(),
+      {
+        post: async () => ({
+          status,
+          data: { error: 'raw key sk-secret-should-not-leak' },
+        }),
+      } as unknown as AxiosInstance
+    );
+    await assert.rejects(
+      () => ai.checkFit('cv', { title: 'Role', company: null, location: null, description: 'Work' }),
+      (err: unknown) => {
+        assert.ok(err instanceof OpenRouterAccountError);
+        assert.equal(err.status, status);
+        assert.equal(err.message.includes('sk-secret'), false);
+        return true;
+      }
+    );
+  }
 });

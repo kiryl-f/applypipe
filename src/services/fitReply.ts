@@ -1,10 +1,10 @@
 export const FIT_TEXT_LIMIT = 12_000;
 export const FIT_SUMMARY_LIMIT = 160;
 
-export type FitVerdict = 'strong' | 'possible' | 'weak';
+export type FitLevel = 1 | 2 | 3 | 4 | 5;
 
 export interface FitAssessment {
-  verdict: FitVerdict;
+  level: FitLevel;
   summary: string;
   strengths: string[];
   gaps: string[];
@@ -15,6 +15,10 @@ export interface FitJobInput {
   company: string | null;
   location: string | null;
   description: string;
+}
+
+export function isFitLevel(value: unknown): value is FitLevel {
+  return value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
 }
 
 export function trimFitText(value: string): string {
@@ -35,9 +39,7 @@ export function parseFitReply(raw: string): FitAssessment {
   }
 
   const record = parsed as Record<string, unknown>;
-  if (record.verdict !== 'strong' && record.verdict !== 'possible' && record.verdict !== 'weak') {
-    throw new Error('Fit check returned an unknown verdict');
-  }
+  const level = readLevel(record.level);
   if (typeof record.summary !== 'string' || !record.summary.trim()) {
     throw new Error('Fit check returned no summary');
   }
@@ -46,11 +48,20 @@ export function parseFitReply(raw: string): FitAssessment {
   }
 
   return {
-    verdict: record.verdict,
+    level,
     summary: record.summary.trim().slice(0, FIT_SUMMARY_LIMIT),
     strengths: cleanPoints(record.strengths, 'strengths'),
     gaps: cleanPoints(record.gaps, 'gaps'),
   };
+}
+
+function readLevel(value: unknown): FitLevel {
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (/^[1-5]$/.test(text)) return Number(text) as FitLevel;
+  }
+  if (isFitLevel(value)) return value;
+  throw new Error('Fit check returned an unknown level');
 }
 
 function cleanPoints(items: unknown[], label: string): string[] {

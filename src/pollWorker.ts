@@ -177,6 +177,7 @@ async function pollQueue(): Promise<void> {
           profileService,
           fitService,
           aiService,
+          onAccountError: () => fitScheduler.pause(),
         });
         continue;
       }

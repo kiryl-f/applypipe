@@ -32,44 +32,53 @@
       {job.title}
       {#if fresh}<span class="jobitem__new">New</span>{/if}
     </span>
-    <span class="jobitem__company">{place}</span>
-    {#if showWriting}
-      <span class="jobitem__reason">Writing cover letter…</span>
-    {:else if job.fitState === 'pending'}
-      <span class="jobitem__reason jobitem__reason--pending">Checking fit…</span>
-    {:else if job.fit}
-      <span class="jobitem__reason" class:jobitem__reason--weak={job.fit.verdict === 'weak'}>
-        {fitLabel(job.fit.verdict)} · {job.fit.summary}
-      </span>
-    {:else if reason}
-      <span class="jobitem__reason">{reason}</span>
-    {/if}
   </button>
-  <div class="jobitem__actions">
-    <button
-      class="jobitem__action"
-      type="button"
-      disabled={busy || job.status === 'saved'}
-      aria-label="Save {job.title}"
-      onclick={() => onsave(job)}
-    >
-      Save
-    </button>
-    <button
-      class="jobitem__action"
-      type="button"
-      disabled={busy || job.status === 'passed'}
-      aria-label="Pass {job.title}"
-      onclick={() => onpass(job)}
-    >
-      Pass
-    </button>
+  <div class="jobitem__meta">
+    <span class="jobitem__company">{place}</span>
+    <div class="jobitem__actions">
+      <button
+        class="jobitem__action"
+        type="button"
+        disabled={busy || job.status === 'saved'}
+        aria-label="Save {job.title}"
+        onclick={() => onsave(job)}
+      >
+        Save
+      </button>
+      <button
+        class="jobitem__action"
+        type="button"
+        disabled={busy || job.status === 'passed'}
+        aria-label="Pass {job.title}"
+        onclick={() => onpass(job)}
+      >
+        Pass
+      </button>
+    </div>
   </div>
+  {#if showWriting}
+    <span class="jobitem__reason">Writing cover letter…</span>
+  {:else if job.fitState === 'pending'}
+    <span class="jobitem__reason jobitem__reason--pending">Checking fit…</span>
+  {:else if job.fit}
+    <span class="jobitem__reason" class:jobitem__reason--quiet={job.fit.level <= 2}>
+      {job.fit.level}/5 · {fitLabel(job.fit.level)} · {job.fit.summary}
+    </span>
+  {:else if reason}
+    <span class="jobitem__reason">{reason}</span>
+  {/if}
 </li>
 
 <style>
+  /* The open button's ::after covers the whole row, so the row is one click
+     target while Save / Pass sit above it on the company line. Only that line,
+     which never wraps, gives up width for them; the title keeps the full row. */
   .jobitem {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 12px 8px 9px;
     border-bottom: 1px solid var(--separator);
     border-left: 3px solid transparent;
   }
@@ -80,35 +89,34 @@
   }
 
   .jobitem__open {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+    display: block;
     width: 100%;
     text-align: left;
     font: inherit;
-    padding: 8px 120px 8px 9px;
+    padding: 0;
     border: none;
     border-radius: 0;
     background: transparent;
     cursor: pointer;
   }
 
-  @media (hover: hover) and (pointer: fine) {
-    .jobitem__open:hover {
-      background: var(--surface-sunken);
-    }
-
-    .jobitem.active .jobitem__open:hover {
-      background: transparent;
-    }
+  .jobitem__open::after {
+    content: '';
+    position: absolute;
+    inset: 0;
   }
 
   .jobitem__open:focus-visible {
+    outline: none;
+  }
+
+  .jobitem__open:focus-visible::after {
     outline: 1px solid var(--ink);
     outline-offset: -1px;
   }
 
   .jobitem__title {
+    display: block;
     font-size: 15px;
     font-weight: 600;
     color: var(--ink);
@@ -133,7 +141,17 @@
     background: var(--surface);
   }
 
+  .jobitem__meta {
+    position: relative;
+    min-width: 0;
+    min-height: 26px;
+    display: flex;
+    align-items: center;
+    padding-right: 112px;
+  }
+
   .jobitem__company {
+    min-width: 0;
     font-size: 13px;
     color: var(--ink-muted);
     line-height: 1.3;
@@ -146,10 +164,12 @@
     font-size: 13px;
     font-weight: 500;
     color: var(--ink);
-    line-height: 1.3;
-    white-space: nowrap;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .jobitem__reason--pending {
@@ -157,15 +177,17 @@
     color: var(--ink-muted);
   }
 
-  .jobitem__reason--weak {
+  .jobitem__reason--quiet {
     font-weight: 400;
+    font-size: 12px;
     color: var(--ink-faint);
   }
 
   .jobitem__actions {
     position: absolute;
-    top: 6px;
-    right: 8px;
+    top: 50%;
+    right: 0;
+    transform: translateY(-50%);
     z-index: 1;
     display: flex;
     gap: 4px;
@@ -195,9 +217,31 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
+    .jobitem:hover {
+      background: var(--surface-sunken);
+    }
+
+    .jobitem.active:hover {
+      background: var(--accent-soft);
+    }
+
+    .jobitem__meta {
+      min-height: 0;
+      padding-right: 0;
+    }
+
+    .jobitem__action {
+      padding: 2px 8px;
+    }
+
     .jobitem__actions {
       opacity: 0;
       pointer-events: none;
+    }
+
+    .jobitem:hover .jobitem__meta,
+    .jobitem:focus-within .jobitem__meta {
+      padding-right: 112px;
     }
 
     .jobitem:hover .jobitem__actions,
@@ -206,5 +250,4 @@
       pointer-events: auto;
     }
   }
-
 </style>

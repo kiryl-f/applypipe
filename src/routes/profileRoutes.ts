@@ -1,5 +1,6 @@
 import express, { Router, Request, Response } from 'express';
 import { sessionUserId } from '../middleware/requireAuth';
+import { FitService } from '../services/fitService';
 import { ProfileRecord, ProfileService, ProfileValidationError } from '../services/profileService';
 import { QueueService } from '../services/queueService';
 import { extractResumeText, ResumeExtractError } from '../services/resumeExtract';
@@ -9,12 +10,17 @@ const RESUME_UPLOAD_LIMIT = '5mb';
 export function createProfileRoutes(
   profileService: ProfileService,
   queueService: QueueService,
+  fitService: FitService,
   options: { aiAvailable: boolean }
 ): Router {
   const router = Router();
 
-  function present(profile: ProfileRecord) {
-    return { ...profile, aiAvailable: options.aiAvailable };
+  async function present(userId: number, profile: ProfileRecord) {
+    return {
+      ...profile,
+      aiAvailable: options.aiAvailable,
+      fitAccountError: await fitService.hasAccountError(userId),
+    };
   }
 
   async function enqueueSuggest(userId: number, before: string, after: string): Promise<void> {
@@ -27,7 +33,7 @@ export function createProfileRoutes(
     const userId = sessionUserId(req);
     try {
       const profile = await profileService.getProfile(userId);
-      res.json({ profile: present(profile) });
+      res.json({ profile: await present(userId, profile) });
     } catch (err) {
       res.status(500).json({ error: 'Failed to load search settings' });
     }
@@ -39,7 +45,7 @@ export function createProfileRoutes(
       const before = await profileService.getProfile(userId);
       const profile = await profileService.saveProfile(userId, req.body ?? {});
       await enqueueSuggest(userId, before.resume, profile.resume);
-      res.json({ profile: present(profile) });
+      res.json({ profile: await present(userId, profile) });
     } catch (err) {
       if (err instanceof ProfileValidationError) {
         res.status(400).json({ error: err.message });
@@ -73,7 +79,7 @@ export function createProfileRoutes(
         const before = await profileService.getProfile(userId);
         const profile = await profileService.saveProfile(userId, { resume: text });
         await enqueueSuggest(userId, before.resume, profile.resume);
-        res.json({ profile: present(profile) });
+        res.json({ profile: await present(userId, profile) });
       } catch (err) {
         if (err instanceof ResumeExtractError) {
           res.status(400).json({ error: err.message });

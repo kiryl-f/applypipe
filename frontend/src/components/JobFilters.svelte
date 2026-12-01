@@ -12,6 +12,7 @@
     postedWithin: string;
     matched: number;
     total: number;
+    tuckedAway: number;
     truncated: boolean;
     jobCount: number;
     facets: JobFacets;
@@ -36,6 +37,7 @@
     postedWithin = $bindable(),
     matched,
     total,
+    tuckedAway,
     truncated,
     jobCount,
     facets,
@@ -77,9 +79,10 @@
   <span>Fit</span>
   <select class="control" bind:value={fit} onchange={onfilterchange}>
     <option value="any">Any fit</option>
-    <option value="strong">Strong</option>
-    <option value="possible">Possible</option>
-    <option value="weak">Weak</option>
+    <option value="5">5 only</option>
+    <option value="4">4 and up</option>
+    <option value="3">3 and up</option>
+    <option value="2">2 and up</option>
     <option value="unchecked">Not checked</option>
   </select>
 </label>
@@ -142,7 +145,12 @@
 </details>
 
 <p class="rail__count">
-  {matched} of {total}
+  <span>
+    {matched} of {total}
+    {#if tuckedAway > 0}
+      · {tuckedAway} tucked away
+    {/if}
+  </span>
   {#if filtersActive}
     <button class="text-button" type="button" onclick={onclear}>Clear</button>
   {/if}

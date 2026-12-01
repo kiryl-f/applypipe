@@ -70,6 +70,20 @@
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
   let statusSaving = $state(false);
+  let notAFitOpen = $state(false);
+
+  function isTucked(job: Job): boolean {
+    return job.status === 'new' && job.fit?.level === 1;
+  }
+
+  const tuckedJobs = $derived(jobs.filter((job) => isTucked(job)));
+  const forceShowTucked = $derived(
+    (query.trim() !== '' || status !== 'active') && jobs.length > 0 && jobs.every((job) => isTucked(job))
+  );
+  const showTucked = $derived(notAFitOpen || forceShowTucked);
+  const openJobs = $derived(jobs.filter((job) => !isTucked(job)));
+  const visibleJobs = $derived(showTucked ? [...openJobs, ...tuckedJobs] : openJobs);
+  const tuckedAway = $derived(showTucked ? 0 : tuckedJobs.length);
 
   const selected = $derived(jobs.find((job) => job.id === selectedId) ?? null);
   const highlightedId = $derived(selectedId ?? cursorId);
@@ -155,7 +169,8 @@
     if (location !== 'ALL') params.location = location;
     if (source !== 'ALL') params.source = source;
     if (status !== 'all') params.status = status;
-    if (fit !== 'any') params.fit = fit as JobQuery['fit'];
+    if (fit === 'unchecked') params.fit = 'unchecked';
+    else if (fit === '2' || fit === '3' || fit === '4' || fit === '5') params.minFit = Number(fit) as 2 | 3 | 4 | 5;
     if (hasLetter !== 'any') params.hasLetter = hasLetter;
     if (postedWithin !== 'any') params.postedWithinDays = Number(postedWithin);
     return params;
@@ -246,24 +261,25 @@
     total = list.total;
     truncated = list.truncated;
 
+    const firstId = visibleJobs[0]?.id ?? null;
     const hasSelect = selectId !== undefined && list.jobs.some((job) => job.id === selectId);
     if (hasSelect) {
       selectedId = selectId ?? null;
     } else if (selectedId !== null && !list.jobs.some((job) => job.id === selectedId)) {
-      selectedId = preferWideLayout() ? (list.jobs[0]?.id ?? null) : null;
+      selectedId = preferWideLayout() ? firstId : null;
     } else if (selectedId === null && selectedJobId === null && list.jobs.length > 0 && preferWideLayout()) {
-      selectedId = list.jobs[0].id;
-      navigate(jobDetailPath(list.jobs[0].id), { replace: true });
+      selectedId = firstId;
+      if (firstId !== null) navigate(jobDetailPath(firstId), { replace: true });
     } else if (selectedJobId !== null && list.jobs.some((job) => job.id === selectedJobId)) {
       selectedId = selectedJobId;
     }
 
-    if (cursorId !== null && !list.jobs.some((job) => job.id === cursorId)) {
-      cursorId = list.jobs[0]?.id ?? null;
+    if (cursorId !== null && !visibleJobs.some((job) => job.id === cursorId)) {
+      cursorId = firstId ?? selectedId;
     } else if (selectedId !== null) {
       cursorId = selectedId;
-    } else if (cursorId === null && list.jobs.length > 0 && !preferWideLayout()) {
-      cursorId = list.jobs[0].id;
+    } else if (cursorId === null && visibleJobs.length > 0 && !preferWideLayout()) {
+      cursorId = firstId;
     }
 
     if (selectId !== undefined && !hasSelect) {
@@ -274,10 +290,10 @@
   function jobMatches(job: Job): boolean {
     if (status === 'active' && job.status === 'passed') return false;
     if (status !== 'active' && status !== 'all' && job.status !== status) return false;
-    if (fit === 'strong' || fit === 'possible' || fit === 'weak') {
-      if (job.fit?.verdict !== fit) return false;
-    }
     if (fit === 'unchecked' && job.fit) return false;
+    if (fit === '2' || fit === '3' || fit === '4' || fit === '5') {
+      if (!job.fit || job.fit.level < Number(fit)) return false;
+    }
     const has = Boolean((job.coverLetter ?? '').trim());
     if (hasLetter === 'yes' && !has) return false;
     if (hasLetter === 'no' && has) return false;
@@ -286,8 +302,8 @@
 
   function mergeJob(updated: Job): void {
     if (!jobMatches(updated)) {
-      const index = jobs.findIndex((job) => job.id === updated.id);
-      const neighborId = jobs[index + 1]?.id ?? jobs[index - 1]?.id ?? null;
+      const index = visibleJobs.findIndex((job) => job.id === updated.id);
+      const neighborId = visibleJobs[index + 1]?.id ?? visibleJobs[index - 1]?.id ?? null;
       jobs = jobs.filter((job) => job.id !== updated.id);
       matched = Math.max(0, matched - 1);
       if (selectedId === updated.id) {
@@ -359,8 +375,8 @@
     options: { advance: boolean; openNext: boolean }
   ): Promise<void> {
     if (statusSaving) return;
-    const index = jobs.findIndex((item) => item.id === job.id);
-    const neighborId = index === -1 ? null : (jobs[index + 1]?.id ?? jobs[index - 1]?.id ?? null);
+    const index = visibleJobs.findIndex((item) => item.id === job.id);
+    const neighborId = index === -1 ? null : (visibleJobs[index + 1]?.id ?? visibleJobs[index - 1]?.id ?? null);
     const wasOpen = selectedId === job.id;
     statusSaving = true;
     try {
@@ -399,12 +415,14 @@
   }
 
   function moveCursor(delta: number): void {
-    if (jobs.length === 0) return;
+    const list = visibleJobs;
+    if (list.length === 0) return;
     const currentId = selectedId ?? cursorId;
-    const index = jobs.findIndex((job) => job.id === currentId);
-    const nextIndex = index === -1 ? (delta > 0 ? 0 : jobs.length - 1) : index + delta;
-    if (nextIndex < 0 || nextIndex >= jobs.length) return;
-    const id = jobs[nextIndex].id;
+    let index = list.findIndex((job) => job.id === currentId);
+    if (index === -1) index = delta > 0 ? -1 : list.length;
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= list.length) return;
+    const id = list[nextIndex].id;
     if (selectedId !== null || preferWideLayout()) selectJob(id);
     else focusCursor(id);
   }
@@ -440,8 +458,8 @@
   }
 
   function handleRemoved(id: number): void {
-    const index = jobs.findIndex((job) => job.id === id);
-    const neighborId = jobs[index + 1]?.id ?? jobs[index - 1]?.id ?? null;
+    const index = visibleJobs.findIndex((job) => job.id === id);
+    const neighborId = visibleJobs[index + 1]?.id ?? visibleJobs[index - 1]?.id ?? null;
     jobs = jobs.filter((job) => job.id !== id);
     matched = Math.max(0, matched - 1);
     total = Math.max(0, total - 1);
@@ -484,6 +502,7 @@
         bind:postedWithin
         {matched}
         {total}
+        {tuckedAway}
         {truncated}
         jobCount={jobs.length}
         {facets}
@@ -514,20 +533,40 @@
           {/if}
         </p>
       {:else}
+        {#snippet roleRow(job: Job)}
+          <JobListItem
+            {job}
+            active={job.id === highlightedId}
+            fresh={isFromLatestSearch(job.createdAt, queueSummary?.lastSearch?.createdAt)}
+            writing={writingIds.has(job.id)}
+            busy={statusSaving}
+            onselect={selectJob}
+            onsave={(item) => applyStatus(item, 'saved', { advance: false, openNext: false })}
+            onpass={(item) =>
+              applyStatus(item, 'passed', { advance: true, openNext: preferWideLayout() })}
+          />
+        {/snippet}
         <ul class="joblist" class:list--busy={listRefreshing}>
-          {#each jobs as job (job.id)}
-            <JobListItem
-              {job}
-              active={job.id === highlightedId}
-              fresh={isFromLatestSearch(job.createdAt, queueSummary?.lastSearch?.createdAt)}
-              writing={writingIds.has(job.id)}
-              busy={statusSaving}
-              onselect={selectJob}
-              onsave={(item) => applyStatus(item, 'saved', { advance: false, openNext: false })}
-              onpass={(item) =>
-                applyStatus(item, 'passed', { advance: true, openNext: preferWideLayout() })}
-            />
+          {#each openJobs as job (job.id)}
+            {@render roleRow(job)}
           {/each}
+          {#if tuckedJobs.length > 0 && !forceShowTucked}
+            <li class="tucked">
+              <button
+                class="tucked__toggle"
+                type="button"
+                aria-expanded={showTucked}
+                onclick={() => (notAFitOpen = !notAFitOpen)}
+              >
+                Not a fit ({tuckedJobs.length})
+              </button>
+            </li>
+          {/if}
+          {#if showTucked}
+            {#each tuckedJobs as job (job.id)}
+              {@render roleRow(job)}
+            {/each}
+          {/if}
         </ul>
       {/if}
     </div>
@@ -630,6 +669,32 @@
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+
+  .tucked {
+    border-bottom: 1px solid var(--separator);
+  }
+
+  .tucked__toggle {
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-muted);
+    padding: 10px 12px;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .tucked__toggle:hover {
+    background: var(--surface-sunken);
+  }
+
+  .tucked__toggle:focus-visible {
+    outline: 1px solid var(--ink);
+    outline-offset: -1px;
   }
 
   .reader {

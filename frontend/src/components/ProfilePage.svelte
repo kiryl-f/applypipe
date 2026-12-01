@@ -13,6 +13,7 @@
   import LoadingBlock from './LoadingBlock.svelte';
   import InlineFeedback from './InlineFeedback.svelte';
   import SetupSteps from './SetupSteps.svelte';
+  import { FIT_ACCOUNT_MESSAGE } from '../lib/searchPresentation';
 
   const DEFAULT_BOARDS: BoardInput[] = [
     { source: 'greenhouse', companyName: 'Cloudflare', boardToken: 'cloudflare' },
@@ -31,6 +32,7 @@
   let boards = $state<BoardInput[]>([]);
   let searchCadence = $state<SearchCadence>('off');
   let aiAvailable = $state(true);
+  let fitAccountError = $state(false);
   let suggested = $state<ProfileSuggestions | null>(null);
   let uploading = $state(false);
 
@@ -76,6 +78,7 @@
     resume = profile.resume;
     searchCadence = profile.searchCadence;
     aiAvailable = profile.aiAvailable;
+    fitAccountError = profile.fitAccountError;
     suggested = profile.suggested;
     if (profile.boards.length > 0) {
       boards = profile.boards.map((board) => ({ ...board }));
@@ -86,7 +89,7 @@
     }
   }
 
-  function payload(): Omit<Profile, 'configured' | 'aiAvailable' | 'suggested'> {
+  function payload(): Omit<Profile, 'configured' | 'aiAvailable' | 'fitAccountError' | 'suggested'> {
     return {
       resume,
       titleTerms: splitList(titlesText),
@@ -157,6 +160,7 @@
       const profile = await uploadResume(await file.arrayBuffer(), isPdf ? 'application/pdf' : 'text/plain');
       resume = profile.resume;
       aiAvailable = profile.aiAvailable;
+      fitAccountError = profile.fitAccountError;
       suggested = profile.suggested;
       savedNote = 'CV text extracted. Correct it here if anything looks wrong.';
     } catch (err) {
@@ -207,6 +211,9 @@
         {/if}
         {#if !aiAvailable}
           <p class="form-group__sub">Fit checks and cover letters need an OpenRouter key on the server.</p>
+        {/if}
+        {#if fitAccountError}
+          <p class="form-group__sub">{FIT_ACCOUNT_MESSAGE}</p>
         {/if}
         <p class="form-group__sub">The CV is sent to OpenRouter.</p>
         <label class="field">

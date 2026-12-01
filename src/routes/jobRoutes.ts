@@ -33,8 +33,12 @@ function queryString(value: unknown): string | undefined {
 }
 
 function fitFilter(value: unknown): JobListFilters['fit'] {
+  return queryString(value) === 'unchecked' ? 'unchecked' : undefined;
+}
+
+function minFitFilter(value: unknown): JobListFilters['minFit'] {
   const raw = queryString(value);
-  if (raw === 'strong' || raw === 'possible' || raw === 'weak' || raw === 'unchecked') return raw;
+  if (raw === '2' || raw === '3' || raw === '4' || raw === '5') return Number(raw) as 2 | 3 | 4 | 5;
   return undefined;
 }
 
@@ -57,6 +61,7 @@ function filtersFromQuery(userId: number, query: Request['query']): JobListFilte
     hasLetter: queryString(query.hasLetter),
     postedWithinDays: postedWithinDays(query.postedWithinDays),
     fit: fitFilter(query.fit),
+    minFit: minFitFilter(query.minFit),
   };
 }
 

@@ -1,5 +1,5 @@
 import { logger } from '../utils/logger';
-import { AIService } from './aiService';
+import { AIService, isOpenRouterAccountError } from './aiService';
 import { fitInputHash, FitService, isFitDue } from './fitService';
 import { ProfileService } from './profileService';
 import { QueueService } from './queueService';
@@ -13,6 +13,7 @@ export async function handleFitCheck(input: {
   profileService: ProfileService;
   fitService: FitService;
   aiService: AIService;
+  onAccountError?: () => void;
 }): Promise<void> {
   const { queueId, userId, jobId, queueService, profileService, fitService, aiService } = input;
 
@@ -46,11 +47,19 @@ export async function handleFitCheck(input: {
 
     await fitService.saveResult(jobId, userId, hash, result);
     await queueService.completeJob(queueId);
-    logger.info(`Fit check for job ${jobId} is ${result.verdict}`);
+    logger.info(`Fit check for job ${jobId} is level ${result.level}`);
   } catch (err) {
+    if (isOpenRouterAccountError(err)) {
+      logger.error(`Fit check for job ${jobId} paused: OpenRouter rejected the key`);
+      await fitService.markAccountError(userId, jobId);
+      await queueService.dropPendingFitChecks(userId);
+      await queueService.failJob(queueId, 'OpenRouter account error', 1);
+      input.onAccountError?.();
+      return;
+    }
     const message = err instanceof Error ? err.message : String(err);
     logger.error(`Fit check for job ${jobId} failed: ${message}`);
-    const { final } = await queueService.failJob(queueId, message);
+    const { final } = await queueService.failJob(queueId, 'Fit check failed');
     if (final) await fitService.saveFailure(jobId, userId, hash, message);
   }
 }

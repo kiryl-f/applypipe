@@ -8,7 +8,7 @@
     type Job,
     type JobStatus,
   } from '../lib/api';
-  import { fitLabel, formatMatchReason, formatWhen, sourceLabel, statusLabel } from '../lib/searchPresentation';
+  import { fitFailureMessage, fitLabel, formatMatchReason, formatWhen, sourceLabel, statusLabel } from '../lib/searchPresentation';
   import InlineFeedback from './InlineFeedback.svelte';
 
   interface Props {
@@ -270,13 +270,11 @@
     {#if job.fitState === 'pending'}
       <p class="fit__pending">Checking fit…</p>
     {:else if job.fitState === 'failed'}
-      <p class="fit__failed">Fit check failed.</p>
+      <p class="fit__failed">{fitFailureMessage(job.fitFailure)}</p>
     {:else if job.fit}
-      <section class="fit" class:fit--weak={job.fit.verdict === 'weak'} aria-label="CV fit">
-        <p class="fit__summary">
-          <span class="fit__label">{fitLabel(job.fit.verdict)}</span>
-          {job.fit.summary}
-        </p>
+      <section class="fit" class:fit--quiet={job.fit.level <= 2} aria-label="CV fit">
+        <p class="fit__level">{job.fit.level}/5 · {fitLabel(job.fit.level)}</p>
+        <p class="fit__summary">{job.fit.summary}</p>
         {#if job.fit.strengths.length > 0}
           <h2 class="fit__heading">Matches your CV</h2>
           <ul class="fit__list">
@@ -516,22 +514,25 @@
     margin-top: 12px;
   }
 
-  .fit__summary {
+  .fit__level {
     margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.4;
+    color: var(--ink);
+  }
+
+  .fit__summary {
+    margin: 4px 0 0;
     font-size: 15px;
     line-height: 1.45;
     color: var(--ink);
   }
 
-  .fit__label {
-    display: inline-block;
-    margin-right: 8px;
-    font-weight: 700;
-  }
-
-  .fit--weak .fit__label,
-  .fit--weak .fit__summary {
-    font-weight: 500;
+  .fit--quiet .fit__level,
+  .fit--quiet .fit__summary {
+    font-weight: 400;
+    font-size: 14px;
     color: var(--ink-muted);
   }
 

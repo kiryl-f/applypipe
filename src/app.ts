@@ -9,6 +9,7 @@ import { setupDatabase } from './db/database';
 import { createJobService } from './services/jobService';
 import { createJobRoutes } from './routes/jobRoutes';
 import { createQueueService } from './services/queueService';
+import { createFitService } from './services/fitService';
 import { createProfileService } from './services/profileService';
 import { createProfileRoutes } from './routes/profileRoutes';
 import { createSearchRoutes } from './routes/searchRoutes';
@@ -74,6 +75,7 @@ const db = setupDatabase(config.dbPath);
 const queueService = createQueueService(db);
 const jobService = createJobService(db);
 const profileService = createProfileService(db);
+const fitService = createFitService(db);
 
 const authService = createAuthService(db, { sessionTtlMs });
 const requireAuth = createRequireAuth(authService);
@@ -81,7 +83,7 @@ const requireAuth = createRequireAuth(authService);
 app.use('/api/auth', createAuthRoutes(authService, { sessionTtlMs }));
 const aiAvailable = Boolean(config.openRouter.apiKey);
 app.use('/api/jobs', requireAuth, createJobRoutes(queueService, jobService, profileService, { aiAvailable }));
-app.use('/api/profile', requireAuth, createProfileRoutes(profileService, queueService, { aiAvailable }));
+app.use('/api/profile', requireAuth, createProfileRoutes(profileService, queueService, fitService, { aiAvailable }));
 app.use('/api/search', requireAuth, createSearchRoutes(queueService));
 
 // Serve the built Svelte frontend (if present) so the Express server can host

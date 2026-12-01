@@ -27,13 +27,15 @@ export interface Job {
   appliedAt: string | null;
   fit: JobFit | null;
   fitState: FitState;
+  fitFailure: FitFailure | null;
 }
 
-export type FitVerdict = 'strong' | 'possible' | 'weak';
+export type FitLevel = 1 | 2 | 3 | 4 | 5;
 export type FitState = 'none' | 'pending' | 'done' | 'failed';
+export type FitFailure = 'account' | 'transient';
 
 export interface JobFit {
-  verdict: FitVerdict;
+  level: FitLevel;
   summary: string;
   strengths: string[];
   gaps: string[];
@@ -69,7 +71,8 @@ export interface JobQuery {
   status?: string;
   hasLetter?: string;
   postedWithinDays?: number;
-  fit?: 'strong' | 'possible' | 'weak' | 'unchecked';
+  fit?: 'unchecked';
+  minFit?: 2 | 3 | 4 | 5;
 }
 
 export interface JobEnqueueInput {
@@ -100,6 +103,7 @@ export interface Profile {
   searchCadence: SearchCadence;
   configured: boolean;
   aiAvailable: boolean;
+  fitAccountError: boolean;
   suggested: ProfileSuggestions | null;
 }
 
@@ -223,6 +227,7 @@ function normalizeJob(raw: unknown): Job {
     appliedAt: readString(record.applied_at) ?? readString(record.appliedAt),
     fit: normalizeFit(record.fit),
     fitState: normalizeFitState(record.fitState, record.fit),
+    fitFailure: normalizeFitFailure(record.fitFailure),
   };
 }
 
@@ -231,14 +236,26 @@ function normalizeFitState(value: unknown, fit: unknown): FitState {
   return fit ? 'done' : 'none';
 }
 
+function normalizeFitFailure(value: unknown): FitFailure | null {
+  if (value === 'account' || value === 'transient') return value;
+  return null;
+}
+
+function readFitLevel(value: unknown): FitLevel | null {
+  const numeric = typeof value === 'number' ? value : typeof value === 'string' && /^[1-5]$/.test(value.trim()) ? Number(value) : Number.NaN;
+  if (numeric === 1 || numeric === 2 || numeric === 3 || numeric === 4 || numeric === 5) return numeric;
+  return null;
+}
+
 function normalizeFit(raw: unknown): JobFit | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
-  if (record.verdict !== 'strong' && record.verdict !== 'possible' && record.verdict !== 'weak') return null;
+  const level = readFitLevel(record.level);
+  if (level === null) return null;
   const summary = readString(record.summary)?.trim() ?? '';
   if (!summary) return null;
   return {
-    verdict: record.verdict,
+    level,
     summary,
     strengths: readStringList(record.strengths),
     gaps: readStringList(record.gaps),
@@ -487,6 +504,7 @@ function normalizeProfile(
     searchCadence: record.searchCadence === 'daily' ? 'daily' : 'off',
     configured: record.configured === true,
     aiAvailable: record.aiAvailable === true,
+    fitAccountError: record.fitAccountError === true,
     suggested: normalizeSuggested(record.suggested),
   };
 }
@@ -581,7 +599,7 @@ export async function uploadResume(body: ArrayBuffer, contentType: 'application/
 }
 
 export async function saveProfile(
-  profile: Omit<Profile, 'configured' | 'aiAvailable' | 'suggested'>
+  profile: Omit<Profile, 'configured' | 'aiAvailable' | 'fitAccountError' | 'suggested'>
 ): Promise<Profile> {
   try {
     const { data } = await client.put<{ profile?: unknown }>('/profile', {

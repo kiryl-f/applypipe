@@ -1,4 +1,4 @@
-import type { FitVerdict, JobStatus, MatchReasons, SearchRun, SourceSummary } from './api';
+import type { FitLevel, JobStatus, MatchReasons, SearchRun, SourceSummary } from './api';
 
 export interface SearchStatusCopy {
   message: string;
@@ -45,10 +45,21 @@ export function isFromLatestSearch(createdAt: string, searchCreatedAt: string | 
   return created >= search;
 }
 
-export function fitLabel(verdict: FitVerdict): string {
-  if (verdict === 'strong') return 'Strong fit';
-  if (verdict === 'possible') return 'Possible fit';
-  return 'Weak fit';
+export function fitLabel(level: FitLevel): string {
+  if (level === 5) return 'Excellent fit';
+  if (level === 4) return 'Strong fit';
+  if (level === 3) return 'Possible fit';
+  if (level === 2) return 'Long shot';
+  return 'Not a fit';
+}
+
+export const FIT_ACCOUNT_MESSAGE =
+  'Fit checks are paused: the OpenRouter key was rejected. Update it and they will resume.';
+
+export const FIT_RETRY_MESSAGE = "Couldn't check this role. It will be tried again tomorrow.";
+
+export function fitFailureMessage(failure: 'account' | 'transient' | null): string {
+  return failure === 'account' ? FIT_ACCOUNT_MESSAGE : FIT_RETRY_MESSAGE;
 }
 
 export function formatMatchReason(reasons: MatchReasons | null): string | null {
@@ -71,6 +82,10 @@ export function sourceLabel(value: string | null): string {
       return 'Ashby';
     case 'adzuna':
       return 'Adzuna';
+    case 'linkedin':
+      return 'LinkedIn';
+    case 'indeed':
+      return 'Indeed';
     case 'manual':
       return 'Pasted';
     default:

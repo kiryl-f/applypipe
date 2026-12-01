@@ -32,6 +32,7 @@ function migrate(db: sqlite3.Database): void {
     `ALTER TABLE jobs ADD COLUMN fit_checked_at TEXT`,
     `ALTER TABLE jobs ADD COLUMN fit_error TEXT`,
     `ALTER TABLE profiles ADD COLUMN suggested_json TEXT`,
+    `ALTER TABLE jobs ADD COLUMN fit_level INTEGER`,
     `ALTER TABLE profiles ADD COLUMN google_jobs_at TEXT`,
   ];
 

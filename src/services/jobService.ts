@@ -1,7 +1,7 @@
 import sqlite3 from 'sqlite3';
 import { all, get, run } from '../db/query';
-import { isFitDue } from './fitService';
-import { FitVerdict } from './fitReply';
+import { FIT_ACCOUNT_ERROR, isFitDue } from './fitService';
+import { FitLevel, isFitLevel } from './fitReply';
 import { MatchReasons } from './searchMatch';
 
 export type JobStatus = 'new' | 'saved' | 'applied' | 'passed';
@@ -30,9 +30,10 @@ export interface JobRecord extends JobInput {
 }
 
 export type FitState = 'none' | 'pending' | 'done' | 'failed';
+export type FitFailure = 'account' | 'transient';
 
 export interface JobFit {
-  verdict: FitVerdict;
+  level: FitLevel;
   summary: string;
   strengths: string[];
   gaps: string[];
@@ -63,6 +64,7 @@ export interface JobDto {
   appliedAt: string | null;
   fit: JobFit | null;
   fitState: FitState;
+  fitFailure: FitFailure | null;
 }
 
 export interface JobFacets {
@@ -80,7 +82,8 @@ export interface JobListFilters {
   status?: string;
   hasLetter?: string;
   postedWithinDays?: number;
-  fit?: 'strong' | 'possible' | 'weak' | 'unchecked';
+  fit?: 'unchecked';
+  minFit?: 2 | 3 | 4 | 5;
 }
 
 export interface JobListResult {
@@ -118,6 +121,7 @@ interface JobRow {
   applied_at: string | null;
   user_id: number | null;
   fit_verdict: string | null;
+  fit_level: number | null;
   fit_json: string | null;
   fit_input_hash: string | null;
   fit_checked_at: string | null;
@@ -155,7 +159,7 @@ function stringList(value: unknown): string[] | null {
 }
 
 function parseStoredFit(row: JobRow): JobFit | null {
-  if (row.fit_verdict !== 'strong' && row.fit_verdict !== 'possible' && row.fit_verdict !== 'weak') return null;
+  if (!isFitLevel(row.fit_level)) return null;
   if (!row.fit_checked_at?.trim() || !row.fit_json?.trim()) return null;
   try {
     const parsed = JSON.parse(row.fit_json) as unknown;
@@ -166,7 +170,7 @@ function parseStoredFit(row: JobRow): JobFit | null {
     const gaps = stringList(record.gaps);
     if (!strengths || !gaps) return null;
     return {
-      verdict: row.fit_verdict,
+      level: row.fit_level,
       summary: record.summary.trim(),
       strengths,
       gaps,
@@ -177,23 +181,33 @@ function parseStoredFit(row: JobRow): JobFit | null {
   }
 }
 
-function deriveFit(row: JobRow, ctx?: FitReadContext): { fit: JobFit | null; fitState: FitState } {
+function deriveFit(
+  row: JobRow,
+  ctx?: FitReadContext
+): { fit: JobFit | null; fitState: FitState; fitFailure: FitFailure | null } {
   const fit = parseStoredFit(row);
   const enabled = Boolean(ctx?.aiAvailable && ctx.resume.trim());
-  if (!enabled || !ctx) return { fit, fitState: 'none' };
+  if (!enabled || !ctx) return { fit, fitState: 'none', fitFailure: null };
   const due = isFitDue(
     {
       status: row.status ?? '',
       title: row.title,
       description: row.description,
       fitInputHash: row.fit_input_hash,
+      fitLevel: isFitLevel(row.fit_level) ? row.fit_level : null,
+      fitVerdict: row.fit_verdict,
+      fitCheckedAt: row.fit_checked_at,
+      fitError: row.fit_error,
     },
     ctx.resume
   );
-  if (due) return { fit, fitState: 'pending' };
-  if (row.fit_error?.trim()) return { fit: null, fitState: 'failed' };
-  if (fit) return { fit, fitState: 'done' };
-  return { fit: null, fitState: 'none' };
+  if (row.fit_error?.trim() === FIT_ACCOUNT_ERROR) {
+    return { fit: null, fitState: 'failed', fitFailure: 'account' };
+  }
+  if (due) return { fit, fitState: 'pending', fitFailure: null };
+  if (row.fit_error?.trim()) return { fit: null, fitState: 'failed', fitFailure: 'transient' };
+  if (fit) return { fit, fitState: 'done', fitFailure: null };
+  return { fit: null, fitState: 'none', fitFailure: null };
 }
 
 function toDto(row: JobRow, fitContext?: FitReadContext): JobDto {
@@ -217,6 +231,7 @@ function toDto(row: JobRow, fitContext?: FitReadContext): JobDto {
     appliedAt: row.applied_at,
     fit: fitFields.fit,
     fitState: fitFields.fitState,
+    fitFailure: fitFields.fitFailure,
   };
 }
 
@@ -270,11 +285,11 @@ function buildWhere(filters: JobListFilters, options?: { skipCompany?: boolean }
     clauses.push(`(cover_letter IS NULL OR TRIM(cover_letter) = '')`);
   }
 
-  if (filters.fit === 'strong' || filters.fit === 'possible' || filters.fit === 'weak') {
-    clauses.push('fit_verdict = ?');
-    params.push(filters.fit);
+  if (filters.minFit !== undefined) {
+    clauses.push('fit_level >= ?');
+    params.push(filters.minFit);
   } else if (filters.fit === 'unchecked') {
-    clauses.push(`(fit_verdict IS NULL OR TRIM(fit_verdict) = '')`);
+    clauses.push('fit_level IS NULL');
   }
 
   const postedModifier =
@@ -376,10 +391,12 @@ export function createJobService(db: sqlite3.Database): JobService {
            CASE WHEN status = 'new' THEN 0 ELSE 1 END ASC,
            CASE
              WHEN status != 'new' THEN 0
-             WHEN fit_verdict = 'strong' THEN 0
-             WHEN fit_verdict = 'possible' THEN 1
-             WHEN fit_verdict IS NULL OR TRIM(fit_verdict) = '' THEN 2
-             ELSE 3
+             WHEN fit_level = 5 THEN 0
+             WHEN fit_level = 4 THEN 1
+             WHEN fit_level = 3 THEN 2
+             WHEN fit_level IS NULL THEN 3
+             WHEN fit_level = 2 THEN 4
+             ELSE 5
            END ASC,
            CASE WHEN status = 'new' THEN COALESCE(match_score, 0) ELSE 0 END DESC,
            datetime(COALESCE(posted_at, created_at)) DESC,

@@ -6,6 +6,22 @@ import { parseSuggestionReply, ProfileSuggestions, SUGGEST_SYSTEM_PROMPT, sugges
 
 export const OPENROUTER_TIMEOUT_MS = 60_000;
 
+const ACCOUNT_STATUSES = new Set([401, 402, 403, 429]);
+
+export class OpenRouterAccountError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super('OpenRouter account error');
+    this.name = 'OpenRouterAccountError';
+    this.status = status;
+  }
+}
+
+export function isOpenRouterAccountError(err: unknown): err is OpenRouterAccountError {
+  return err instanceof OpenRouterAccountError;
+}
+
 export interface AIService {
   generateCoverLetter(resume: string, jobDescription: string): Promise<string>;
   checkFit(resume: string, job: FitJobInput): Promise<FitAssessment>;
@@ -29,10 +45,18 @@ export function createAIService(config: Config, client: AxiosInstance = axios): 
       }
     );
 
+    const status = typeof response.status === 'number' ? response.status : 200;
+    if (ACCOUNT_STATUSES.has(status)) {
+      throw new OpenRouterAccountError(status);
+    }
+    if (status >= 400) {
+      throw new Error('OpenRouter API Error: request failed');
+    }
+
     const data = response.data as { choices?: Array<{ message?: { content?: unknown } }> };
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content.trim()) {
-      throw new Error(`OpenRouter API Error: ${JSON.stringify(response.data)}`);
+      throw new Error('OpenRouter API Error: empty response');
     }
     return content;
   }
