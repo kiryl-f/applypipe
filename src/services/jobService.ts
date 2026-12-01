@@ -287,6 +287,11 @@ function buildWhere(filters: JobListFilters, options?: { skipCompany?: boolean }
   return { sql: clauses.join(' AND '), params };
 }
 
+export interface RoleRef {
+  company: string | null;
+  title: string | null;
+}
+
 export interface JobService {
   saveJob(jobData: JobInput): Promise<{ id: number }>;
   getAllJobs(): Promise<JobRecord[]>;
@@ -294,6 +299,7 @@ export interface JobService {
   listFacets(filters: JobListFilters): Promise<JobFacets>;
   listUrls(): Promise<string[]>;
   listDismissedUrls(userId: number): Promise<string[]>;
+  listRoleRefs(userId: number): Promise<RoleRef[]>;
   getById(id: number, userId: number, fit?: FitReadContext): Promise<JobDto | null>;
   findByUrl(url: string): Promise<JobRecord | null>;
   updateCoverLetter(id: number, userId: number, coverLetter: string): Promise<boolean>;
@@ -410,6 +416,14 @@ export function createJobService(db: sqlite3.Database): JobService {
       return rows.map((row) => row.url);
     },
 
+    listRoleRefs: async (userId: number): Promise<RoleRef[]> => {
+      const [current, dismissed] = await Promise.all([
+        all<RoleRef>(db, `SELECT company, title FROM jobs WHERE user_id = ?`, [userId]),
+        all<RoleRef>(db, `SELECT company, title FROM dismissed_urls WHERE user_id = ?`, [userId]),
+      ]);
+      return [...current, ...dismissed];
+    },
+
     getById: async (id: number, userId: number, fit?: FitReadContext): Promise<JobDto | null> => {
       const row = await get<JobRow>(db, `SELECT * FROM jobs WHERE id = ? AND user_id = ?`, [id, userId]);
       return row ? toDto(row, fit) : null;
@@ -459,9 +473,9 @@ export function createJobService(db: sqlite3.Database): JobService {
     },
 
     deleteJob: async (id: number, userId: number): Promise<boolean> => {
-      const existing = await get<{ url: string; source: string | null }>(
+      const existing = await get<{ url: string; source: string | null; company: string | null; title: string | null }>(
         db,
-        `SELECT url, source FROM jobs WHERE id = ? AND user_id = ?`,
+        `SELECT url, source, company, title FROM jobs WHERE id = ? AND user_id = ?`,
         [id, userId]
       );
       if (!existing) return false;
@@ -471,7 +485,11 @@ export function createJobService(db: sqlite3.Database): JobService {
       await run(db, 'BEGIN');
       try {
         if (source && source !== 'manual' && url) {
-          await run(db, `INSERT OR IGNORE INTO dismissed_urls (user_id, url) VALUES (?, ?)`, [userId, url]);
+          await run(
+            db,
+            `INSERT OR IGNORE INTO dismissed_urls (user_id, url, company, title) VALUES (?, ?, ?, ?)`,
+            [userId, url, existing.company, existing.title]
+          );
         }
         const result = await run(db, `DELETE FROM jobs WHERE id = ? AND user_id = ?`, [id, userId]);
         await run(db, 'COMMIT');

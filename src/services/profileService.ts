@@ -219,6 +219,8 @@ export interface ProfileService {
   saveSuggestions(userId: number, suggestions: ProfileSuggestions): Promise<void>;
   listDailyUserIds(): Promise<number[]>;
   listUsersWithResume(): Promise<number[]>;
+  getGoogleJobsAt(userId: number): Promise<string | null>;
+  markGoogleJobsAttempt(userId: number, at: string): Promise<void>;
 }
 
 export function createProfileService(db: sqlite3.Database): ProfileService {
@@ -367,6 +369,22 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
         `SELECT user_id FROM profiles WHERE resume IS NOT NULL AND TRIM(resume) != '' ORDER BY user_id`
       );
       return rows.map((row) => row.user_id);
+    },
+
+    getGoogleJobsAt: async (userId: number): Promise<string | null> => {
+      const row = await get<{ google_jobs_at: string | null }>(
+        db,
+        `SELECT google_jobs_at FROM profiles WHERE user_id = ?`,
+        [userId]
+      );
+      const value = row?.google_jobs_at?.trim();
+      return value || null;
+    },
+
+    markGoogleJobsAttempt: async (userId: number, at: string): Promise<void> => {
+      const result = await run(db, `UPDATE profiles SET google_jobs_at = ? WHERE user_id = ?`, [at, userId]);
+      if (result.changes > 0) return;
+      await run(db, `INSERT INTO profiles (user_id, google_jobs_at) VALUES (?, ?)`, [userId, at]);
     },
   };
 }

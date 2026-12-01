@@ -17,6 +17,10 @@ export interface Config {
     appKey: string;
     country: string;
   };
+  serper: {
+    apiKey: string;
+    intervalHours: number;
+  };
   gemini: {
     apiKey: string;
     model: string;
@@ -65,6 +69,10 @@ export const config: Config = {
     appId: process.env.ADZUNA_APP_ID || '',
     appKey: process.env.ADZUNA_APP_KEY || '',
     country: process.env.ADZUNA_COUNTRY || 'us',
+  },
+  serper: {
+    apiKey: process.env.SERPER_API_KEY || '',
+    intervalHours: positiveInt(process.env.SERPER_INTERVAL_HOURS, 24),
   },
   gemini: {
     apiKey: process.env.GEMINI_API_KEY || '',

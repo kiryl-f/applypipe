@@ -1,9 +1,11 @@
+import { AxiosInstance } from 'axios';
 import sqlite3 from 'sqlite3';
 import { Config } from '../config';
 import { isUniqueConstraint } from '../db/errors';
 import { cleanLocation } from '../scraper/html';
 import { createAdzunaScraper } from '../scraper/sources/adzunaScraper';
 import { createAshbyScraper } from '../scraper/sources/ashbyScraper';
+import { createGoogleJobsScraper } from '../scraper/sources/googleJobsScraper';
 import { createGreenhouseScraper } from '../scraper/sources/greenhouseScraper';
 import { createLeverScraper } from '../scraper/sources/leverScraper';
 import { JobScraper, ScrapedJob } from '../scraper/types';
@@ -32,6 +34,33 @@ function sourceKind(scraperName: string): string {
   return kind || 'manual';
 }
 
+function normalizeRolePart(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** Same company and title after lowercasing and stripping punctuation and extra spaces. */
+export function roleKey(company: string | null | undefined, title: string | null | undefined): string | null {
+  const titlePart = normalizeRolePart(title ?? '');
+  if (!titlePart) return null;
+  const companyPart = normalizeRolePart(company ?? '') || 'unknown';
+  return `${companyPart}|${titlePart}`;
+}
+
+export function googleJobsDue(lastAt: string | null, now: number, intervalMs: number): boolean {
+  if (!lastAt) return true;
+  const then = Date.parse(lastAt);
+  if (Number.isNaN(then)) return true;
+  return now - then >= intervalMs;
+}
+
+function googleJobsCapNote(hours: number): string {
+  const span = hours === 1 ? 'hour' : `${hours} hours`;
+  return `Google Jobs skipped: already searched in the last ${span}.`;
+}
+
 function normalizePostedAt(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const date = new Date(value);
@@ -53,7 +82,11 @@ function scraperForBoard(board: BoardRecord): JobScraper | null {
 }
 
 function clip(message: string): string {
-  const clean = message.replace(/\s+/g, ' ').trim();
+  const clean = message
+    .replace(/\s+/g, ' ')
+    .replace(/api_key=[^&\s]+/gi, 'api_key=redacted')
+    .replace(/(x-api-key['"]?\s*[:=]\s*['"]?)[^'",\s}]+/gi, '$1redacted')
+    .trim();
   return clean.length > 180 ? `${clean.slice(0, 177)}...` : clean;
 }
 
@@ -70,7 +103,15 @@ function emptySummary(scraper: JobScraper): SearchSourceSummary {
   };
 }
 
-export function createSearchService(db: sqlite3.Database, appConfig: Config) {
+export interface SearchDependencies {
+  googleJobsClient?: AxiosInstance;
+}
+
+export function createSearchService(
+  db: sqlite3.Database,
+  appConfig: Config,
+  deps: SearchDependencies = {}
+) {
   const jobs = createJobService(db);
   const profiles = createProfileService(db);
 
@@ -79,6 +120,7 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config) {
     criteria: MatchCriteria,
     userId: number,
     seen: Set<string>,
+    roleKeys: Set<string>,
     notes: string[]
   ): Promise<SearchSourceSummary> {
     const summary = emptySummary(scraper);
@@ -109,11 +151,15 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config) {
     const fresh: RankedJob[] = [];
     for (const item of ranked) {
       const url = item.job.url.trim();
-      if (reserved.has(url)) {
+      const identity = roleKey(item.job.company?.trim() || 'Unknown', item.job.title);
+      if (reserved.has(url) || (identity !== null && roleKeys.has(identity))) {
         summary.alreadyHad += 1;
+        reserved.add(url);
+        if (identity) roleKeys.add(identity);
         continue;
       }
       reserved.add(url);
+      if (identity) roleKeys.add(identity);
       fresh.push(item);
     }
 
@@ -132,7 +178,7 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config) {
           url,
           description: job.description?.trim() || '',
           location: cleanLocation(job.location),
-          source: sourceKind(scraper.name),
+          source: job.source?.trim() || sourceKind(scraper.name),
           external_id: job.externalId,
           posted_at: normalizePostedAt(job.postedAt),
           status: 'new',
@@ -203,20 +249,56 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config) {
       }
     }
 
+    const serperKey = appConfig.serper.apiKey.trim();
+    if (!serperKey) {
+      notes.push('Google Jobs skipped: add a Serper key to include LinkedIn listings.');
+    } else {
+      const lastAt = await profiles.getGoogleJobsAt(userId);
+      const intervalMs = appConfig.serper.intervalHours * 60 * 60 * 1000;
+      if (!googleJobsDue(lastAt, Date.now(), intervalMs)) {
+        notes.push(googleJobsCapNote(appConfig.serper.intervalHours));
+      } else {
+        scrapers.push(
+          createGoogleJobsScraper({
+            apiKey: serperKey,
+            country: appConfig.adzuna.country,
+            titleTerms: profile.titleTerms,
+            locations: profile.locations,
+            client: deps.googleJobsClient,
+          })
+        );
+        if (profile.titleTerms.length > 4) {
+          notes.push('Google Jobs searched the first 4 job titles.');
+        }
+      }
+    }
+
     if (scrapers.length === 0) {
       notes.unshift('No sources were searched. Add a company board or an Adzuna API key.');
     }
 
-    const [urls, dismissed] = await Promise.all([jobs.listUrls(), jobs.listDismissedUrls(userId)]);
+    const [urls, dismissed, roles] = await Promise.all([
+      jobs.listUrls(),
+      jobs.listDismissedUrls(userId),
+      jobs.listRoleRefs(userId),
+    ]);
     const seen = new Set<string>();
     for (const url of [...urls, ...dismissed]) {
       const trimmed = url.trim();
       if (trimmed) seen.add(trimmed);
     }
+    const roleKeys = new Set<string>();
+    for (const role of roles) {
+      const key = roleKey(role.company, role.title);
+      if (key) roleKeys.add(key);
+    }
 
     const summaries: SearchSourceSummary[] = [];
     for (const scraper of scrapers) {
-      summaries.push(await collect(scraper, criteria, userId, seen, notes));
+      if (scraper.name === 'google_jobs') {
+        await profiles.markGoogleJobsAttempt(userId, new Date().toISOString());
+      }
+      summaries.push(await collect(scraper, criteria, userId, seen, roleKeys, notes));
     }
 
     const added = summaries.reduce((count, item) => count + item.added, 0);

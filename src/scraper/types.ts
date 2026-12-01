@@ -7,6 +7,8 @@ export interface ScrapedJob {
   department?: string;
   externalId?: string;
   postedAt?: string;
+  /** Set when one scraper returns roles from several sites. */
+  source?: string;
 }
 
 export interface ScrapeOptions {
