@@ -54,12 +54,20 @@ export interface JobFacets {
   sources: string[];
 }
 
+export interface StatusCounts {
+  new: number;
+  saved: number;
+  applied: number;
+  passed: number;
+}
+
 export interface JobList {
   jobs: Job[];
   count: number;
   matched: number;
   total: number;
   truncated: boolean;
+  counts: StatusCounts;
   facets: JobFacets;
 }
 
@@ -368,10 +376,20 @@ export async function fetchJobs(query: JobQuery = {}): Promise<JobList> {
       matched: readCount(data.matched ?? data.count),
       total: readCount(data.total ?? data.count),
       truncated: data.truncated === true,
+      counts: normalizeCounts(data.counts),
       facets: normalizeFacets(data.facets),
     };
   } catch (error) {
     throw new Error(extractErrorMessage(error, 'Failed to load jobs'));
+  }
+}
+
+export async function fetchJob(id: number): Promise<Job> {
+  try {
+    const { data } = await client.get<{ job?: unknown }>(`/jobs/${id}`);
+    return normalizeJob(data.job);
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to load job'));
   }
 }
 
@@ -393,6 +411,16 @@ export async function createJob(input: JobEnqueueInput): Promise<Job> {
 function readCount(value: unknown): number {
   const count = Number(value);
   return Number.isFinite(count) ? count : 0;
+}
+
+function normalizeCounts(raw: unknown): StatusCounts {
+  const record = (raw ?? {}) as Record<string, unknown>;
+  return {
+    new: readCount(record.new),
+    saved: readCount(record.saved),
+    applied: readCount(record.applied),
+    passed: readCount(record.passed),
+  };
 }
 
 function normalizeTasks(raw: unknown): QueueTask[] {

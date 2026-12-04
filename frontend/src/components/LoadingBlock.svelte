@@ -25,7 +25,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    color: var(--ink-muted);
+    color: var(--ink-2);
     font-size: 14px;
   }
 
@@ -40,7 +40,7 @@
     height: 16px;
     flex: none;
     border-radius: 50%;
-    border: 2px solid var(--border-strong);
+    border: 2px solid var(--line-strong);
     border-top-color: var(--accent);
     animation: load-spin 0.55s linear infinite;
   }

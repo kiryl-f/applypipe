@@ -4,9 +4,11 @@
   interface Props {
     oncreated: (job: Job) => void;
     oncancel: () => void;
+    ondirty?: (dirty: boolean) => void;
+    embedded?: boolean;
   }
 
-  let { oncreated, oncancel }: Props = $props();
+  let { oncreated, oncancel, ondirty, embedded = false }: Props = $props();
 
   let title = $state('');
   let url = $state('');
@@ -15,6 +17,16 @@
   let description = $state('');
   let submitting = $state(false);
   let error = $state<string | null>(null);
+
+  $effect(() => {
+    const dirty =
+      title.trim() !== '' ||
+      url.trim() !== '' ||
+      company.trim() !== '' ||
+      location.trim() !== '' ||
+      description.trim() !== '';
+    ondirty?.(dirty);
+  });
 
   async function handleSubmit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -47,9 +59,11 @@
   }
 </script>
 
-<div class="add-wrap">
-  <h1 class="page-title">Add a role</h1>
-  <p class="page-lead">Paste a posting you already found. It shows up in Jobs immediately.</p>
+<div class="add-wrap" class:add-wrap--embedded={embedded}>
+  {#if !embedded}
+    <h1 class="page-title">Add a role</h1>
+    <p class="page-lead">Paste a posting you already found. It shows up in Jobs immediately.</p>
+  {/if}
 
   <form class="form-group add" onsubmit={handleSubmit}>
     <label class="field">
@@ -82,8 +96,14 @@
       <p class="form-error" role="alert">{error}</p>
     {/if}
 
-    <div class="add__actions">
-      <button class="btn btn--primary btn--hero" class:btn--busy={submitting} type="submit" disabled={submitting}>
+    <div class="add__actions" class:add__actions--row={embedded}>
+      <button
+        class="btn btn--primary"
+        class:btn--hero={!embedded}
+        class:btn--busy={submitting}
+        type="submit"
+        disabled={submitting}
+      >
         {submitting ? 'Saving…' : 'Save role'}
       </button>
       <button class="btn btn--text add__cancel" type="button" onclick={oncancel} disabled={submitting}>Cancel</button>
@@ -116,7 +136,7 @@
     min-height: 180px;
     resize: vertical;
     line-height: 1.5;
-    background: var(--surface-raised);
+    background: var(--panel);
   }
 
   .add__actions {
@@ -124,6 +144,17 @@
     flex-direction: column;
     gap: 8px;
     margin-top: 8px;
+  }
+
+  .add__actions--row {
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+
+  .add-wrap--embedded {
+    max-width: none;
+    margin: 0;
+    padding: 0;
   }
 
   .add__cancel {

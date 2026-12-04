@@ -203,7 +203,7 @@
     {:else}
       <SetupSteps {readiness} />
       <section class="form-group" aria-labelledby="resume-heading">
-        <h2 id="resume-heading" class="form-group__title">Resume</h2>
+        <h2 id="resume-heading" class="form-group__title">CV</h2>
         {#if !resume.trim()}
           <p class="form-group__sub">Add a CV to turn on fit checks. Each new and saved role is compared with it automatically.</p>
         {:else}
@@ -238,7 +238,7 @@
       </section>
 
       <section class="form-group" aria-labelledby="search-heading">
-        <h2 id="search-heading" class="form-group__title">Search preferences</h2>
+        <h2 id="search-heading" class="form-group__title">Search</h2>
         <p class="form-group__sub">Save here, then run search from Jobs, or let it run once a day.</p>
 
         <label class="field">
@@ -298,6 +298,10 @@
           </select>
         </label>
 
+      </section>
+
+      <section class="form-group" aria-labelledby="sources-heading">
+        <h2 id="sources-heading" class="form-group__title">Sources</h2>
         <BoardEditor boards={boards} disabled={saving} onchange={(next) => (boards = next)} />
         <p class="profile__adzuna">
           To search beyond these boards, set <code>ADZUNA_APP_ID</code> and <code>ADZUNA_APP_KEY</code> on the server.
@@ -309,19 +313,13 @@
       {/if}
       <InlineFeedback tone="success" message={savedNote} ondismiss={() => (savedNote = null)} />
 
-      <footer class="profile__dock chrome-bar">
-        <button
-          class="btn btn--primary btn--hero"
-          class:btn--busy={saving}
-          type="button"
-          onclick={save}
-          disabled={saving}
-        >
-          {saving ? 'Saving…' : 'Save profile'}
-        </button>
+      <footer class="profile__dock">
         {#if readiness.readyForSearch}
           <p class="profile__dock-note">Saved settings are used when you run search on Jobs.</p>
         {/if}
+        <button class="btn btn--primary" class:btn--busy={saving} type="button" onclick={save} disabled={saving}>
+          {saving ? 'Saving…' : 'Save profile'}
+        </button>
       </footer>
     {/if}
   </div>
@@ -329,37 +327,36 @@
 
 <style>
   .profile-page {
-    background: var(--surface);
+    background: var(--panel);
   }
 
   .profile {
     max-width: 640px;
     margin: 0 auto;
-    padding: var(--page-gutter) var(--page-gutter) 120px;
+    padding: var(--page-gutter);
   }
 
   .profile__resume {
     min-height: 200px;
     resize: vertical;
     line-height: 1.55;
-    background: var(--surface-raised);
+    background: var(--panel);
   }
 
   .profile__dock {
-    position: sticky;
-    bottom: 0;
-    margin: 24px calc(-1 * var(--page-gutter)) -120px;
-    padding: 14px var(--page-gutter) calc(14px + env(safe-area-inset-bottom, 0px));
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-    z-index: 2;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-top: 8px;
+    padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line);
   }
 
   .profile__dock-note {
     margin: 0;
     font-size: 13px;
-    color: var(--ink-muted);
+    color: var(--ink-2);
     text-align: center;
   }
 
@@ -372,7 +369,7 @@
     margin: 0 0 16px;
     font-size: 13px;
     line-height: 1.45;
-    color: var(--ink-faint);
+    color: var(--ink-3);
   }
 
   .profile__adzuna code {
@@ -399,7 +396,7 @@
     margin: 6px 0 0;
     font-size: 13px;
     line-height: 1.4;
-    color: var(--ink-faint);
+    color: var(--ink-3);
   }
 
   .suggest {
@@ -419,12 +416,7 @@
 
   @media (max-width: 800px) {
     .profile {
-      padding: 16px 16px 96px;
-    }
-
-    .profile__dock {
-      margin-left: -16px;
-      margin-right: -16px;
+      padding: 16px;
     }
   }
 </style>

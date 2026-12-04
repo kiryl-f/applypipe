@@ -23,6 +23,15 @@ export function formatWhen(iso: string | null, createdAt: string): string {
   return new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+export function formatAge(iso: string | null, createdAt: string): string {
+  const time = parseTimestamp(iso || createdAt);
+  if (time === null) return '';
+  const days = Math.floor((Date.now() - time) / 86_400_000);
+  if (days < 1) return 'today';
+  if (days < 14) return `${days}d`;
+  return new Date(time).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 export function formatAgo(raw: string | null | undefined): string {
   const time = parseTimestamp(raw);
   if (time === null) return '';

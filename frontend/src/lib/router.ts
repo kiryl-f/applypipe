@@ -4,17 +4,17 @@ type Listener = (route: MatchedRoute) => void;
 
 const listeners = new Set<Listener>();
 
-function currentPath(): string {
-  return window.location.pathname;
+function currentLocation(): string {
+  return window.location.pathname + window.location.search;
 }
 
 export function getRoute(): MatchedRoute {
-  return matchRoute(currentPath());
+  return matchRoute(window.location.pathname, window.location.search);
 }
 
 export function navigate(path: string, options?: { replace?: boolean }): void {
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  if (normalized === currentPath()) {
+  if (normalized === currentLocation()) {
     notify();
     return;
   }

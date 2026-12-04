@@ -70,9 +70,9 @@
     display: flex;
     gap: 12px;
     padding: 12px 14px;
-    border: 1px solid var(--separator);
+    border: 1px solid var(--line);
     border-radius: var(--radius-lg);
-    background: var(--surface-raised);
+    background: var(--panel);
   }
 
   .step--done {
@@ -90,14 +90,14 @@
     border-radius: 50%;
     font-size: 13px;
     font-weight: 700;
-    color: var(--ink-muted);
-    background: var(--surface);
-    border: 1px solid var(--separator);
+    color: var(--ink-2);
+    background: var(--panel);
+    border: 1px solid var(--line);
   }
 
   .step--done .step__check {
     color: var(--accent);
-    border-color: var(--accent-line);
+    border-color: var(--accent);
   }
 
   .step__body {
@@ -115,14 +115,14 @@
     margin: 4px 0 0;
     font-size: 13px;
     line-height: 1.4;
-    color: var(--ink-muted);
+    color: var(--ink-2);
   }
 
   .steps__progress,
   .steps__ready {
     margin: 0 0 24px;
     font-size: 14px;
-    color: var(--ink-muted);
+    color: var(--ink-2);
     display: flex;
     flex-wrap: wrap;
     align-items: center;

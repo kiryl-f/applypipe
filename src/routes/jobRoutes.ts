@@ -173,6 +173,7 @@ export function createJobRoutes(
         matched: list.matched,
         total: list.total,
         truncated: list.truncated,
+        counts: list.counts,
         jobs: list.jobs,
         facets,
       });

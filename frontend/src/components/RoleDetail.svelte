@@ -8,7 +8,15 @@
     type Job,
     type JobStatus,
   } from '../lib/api';
-  import { fitFailureMessage, fitLabel, formatMatchReason, formatWhen, sourceLabel, statusLabel } from '../lib/searchPresentation';
+  import { descriptionBlocks } from '../lib/descriptionBlocks';
+  import {
+    fitFailureMessage,
+    fitLabel,
+    formatAgo,
+    formatMatchReason,
+    formatWhen,
+    sourceLabel,
+  } from '../lib/searchPresentation';
   import InlineFeedback from './InlineFeedback.svelte';
 
   interface Props {
@@ -21,13 +29,16 @@
     onchange: (job: Job) => void;
     onremove: (id: number) => void;
     onqueued: () => void;
+    ondirty: (dirty: boolean) => void;
   }
 
-  let { job, writing, statusBusy, canGoBack, onback, onstatus, onchange, onremove, onqueued }: Props = $props();
+  let { job, writing, statusBusy, canGoBack, onback, onstatus, onchange, onremove, onqueued, ondirty }: Props =
+    $props();
 
   let alive = true;
   onDestroy(() => {
     alive = false;
+    ondirty(false);
   });
 
   let letterDraft = $state('');
@@ -45,25 +56,44 @@
   let editingDescription = $state(false);
   let detailsSaving = $state(false);
   let deleting = $state(false);
+  let section = $state<'desc' | 'letter' | 'notes'>('desc');
 
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let feedback = $state<{ tone: 'success' | 'error' | 'info'; message: string } | null>(null);
 
   const dirty = $derived(letterDraft !== savedLetter);
-  const detailsDirty = $derived(descriptionDraft !== savedDescription || notesDraft !== savedNotes);
+  const descriptionDirty = $derived(descriptionDraft !== savedDescription);
+  const notesDirty = $derived(notesDraft !== savedNotes);
+  const detailsDirty = $derived(descriptionDirty || notesDirty);
   const reason = $derived(formatMatchReason(job.matchReasons));
-  const showLetter = $derived(
-    job.status === 'saved' || job.status === 'applied' || Boolean(letterDraft.trim() || savedLetter.trim())
-  );
-  const showWritePrompt = $derived(
-    (job.status === 'saved' || job.status === 'applied') && !writing && !(savedLetter.trim() || letterDraft.trim())
-  );
+  const blocks = $derived(descriptionBlocks(descriptionDraft));
+  const stateText = $derived.by(() => {
+    if (job.status === 'saved') return 'Saved';
+    if (job.status === 'passed') return 'Passed';
+    if (job.status === 'applied') {
+      const when = job.appliedAt ? formatAgo(job.appliedAt) : '';
+      return when ? `Applied ${when}` : 'Applied';
+    }
+    return 'In your inbox';
+  });
+  const posted = $derived.by(() => {
+    const when = formatWhen(job.postedAt, job.createdAt);
+    if (!when) return '';
+    if (when === 'Today') return 'Posted today';
+    if (when === 'Yesterday') return 'Posted yesterday';
+    return `Posted ${when}`;
+  });
   const letterState = $derived.by(() => {
     if (writing) return 'Writing…';
     if (dirty) return 'Unsaved changes';
     if (savedLetter.trim()) return 'Saved';
     return 'Not written yet';
+  });
+  const hasLetter = $derived(Boolean(letterDraft.trim() || savedLetter.trim()));
+
+  $effect(() => {
+    ondirty(dirty || detailsDirty);
   });
 
   $effect.pre(() => {
@@ -104,14 +134,11 @@
     feedback = { tone, message };
   }
 
-  async function chooseStatus(next: JobStatus): Promise<void> {
-    if (statusBusy) return;
-    const statusToSave: JobStatus = job.status === next ? 'new' : next;
+  async function setStatus(next: JobStatus): Promise<void> {
+    if (statusBusy || job.status === next) return;
     letterError = null;
     try {
-      await onstatus(statusToSave);
-      if (!alive || statusToSave === 'passed') return;
-      showFeedback('success', statusToSave === 'new' ? 'Cleared status' : `Marked as ${statusLabel(statusToSave)}`);
+      await onstatus(next);
     } catch (err) {
       if (!alive) return;
       const message = err instanceof Error ? err.message : 'Failed to update status';
@@ -254,463 +281,480 @@
   }
 </script>
 
-<article class="detail">
+<div class="bar">
   {#if canGoBack}
-    <button class="btn btn--ghost back" type="button" onclick={onback}>All roles</button>
+    <button class="btn btn--ghost back" type="button" onclick={onback}>‹ List</button>
   {/if}
+  <span class="bar__state">{stateText}</span>
+  {#if job.status === 'new'}
+    <button class="btn btn--ghost" type="button" disabled={statusBusy} onclick={() => setStatus('passed')}>
+      Pass <kbd>P</kbd>
+    </button>
+    <button class="btn btn--ghost" type="button" disabled={statusBusy} onclick={() => setStatus('saved')}>
+      Save <kbd>S</kbd>
+    </button>
+  {:else if job.status === 'saved'}
+    <button class="btn btn--ghost" type="button" disabled={statusBusy} onclick={() => setStatus('passed')}>
+      Pass <kbd>P</kbd>
+    </button>
+    <button class="btn btn--ghost" type="button" disabled={statusBusy} onclick={() => setStatus('applied')}>
+      Mark applied <kbd>A</kbd>
+    </button>
+  {:else if job.status === 'applied'}
+    <button class="btn btn--ghost" type="button" disabled={statusBusy} onclick={() => setStatus('saved')}>
+      Move back to Saved
+    </button>
+  {:else}
+    <button class="btn btn--ghost" type="button" disabled={statusBusy} onclick={() => setStatus('new')}>
+      Restore to Inbox
+    </button>
+  {/if}
+  {#if job.url}
+    <a class="btn btn--primary" href={job.url} target="_blank" rel="noreferrer">Open posting</a>
+  {/if}
+</div>
 
+<article class="doc">
   <InlineFeedback
     tone={feedback?.tone ?? 'info'}
     message={feedback?.message ?? null}
     ondismiss={() => (feedback = null)}
   />
 
-  <header class="detail__head">
-    <h1 class="detail__title">{job.title}</h1>
-    {#if job.fitState === 'pending'}
-      <p class="fit__pending">Checking fit…</p>
-    {:else if job.fitState === 'failed'}
-      <p class="fit__failed">{fitFailureMessage(job.fitFailure)}</p>
-    {:else if job.fit}
-      <section class="fit" class:fit--quiet={job.fit.level <= 2} aria-label="CV fit">
-        <p class="fit__level">{job.fit.level}/5 · {fitLabel(job.fit.level)}</p>
-        <p class="fit__summary">{job.fit.summary}</p>
-        {#if job.fit.strengths.length > 0}
-          <h2 class="fit__heading">Matches your CV</h2>
-          <ul class="fit__list">
-            {#each job.fit.strengths as item, index (index)}
-              <li>{item}</li>
-            {/each}
-          </ul>
-        {/if}
-        {#if job.fit.gaps.length > 0}
-          <h2 class="fit__heading">Not shown in your CV</h2>
-          <ul class="fit__list">
-            {#each job.fit.gaps as item, index (`gap-${index}`)}
-              <li>{item}</li>
-            {/each}
-          </ul>
-        {/if}
-      </section>
-    {/if}
-    <p class="detail__sub">
-      <span>{job.company ?? 'Unknown company'}</span>
-      {#if job.location}<span>{job.location}</span>{/if}
-      <span>{sourceLabel(job.source)}</span>
-      {#if job.appliedAt}
-        <span>Applied {formatWhen(job.appliedAt, job.appliedAt)}</span>
-      {/if}
-      {#if job.url}
-        <a class="detail__link" href={job.url} target="_blank" rel="noreferrer">View posting</a>
-      {/if}
-    </p>
-    {#if reason}
-      <p class="detail__reason">{reason}</p>
-    {/if}
-    <div class="detail__actions" role="group" aria-label="Role status">
-      <button
-        class="btn"
-        class:btn--primary={job.status === 'saved'}
-        class:btn--ghost={job.status !== 'saved'}
-        type="button"
-        aria-pressed={job.status === 'saved'}
-        onclick={() => chooseStatus('saved')}
-        disabled={statusBusy}
-      >
-        Save
-      </button>
-      <button
-        class="btn"
-        class:btn--primary={job.status === 'applied'}
-        class:btn--ghost={job.status !== 'applied'}
-        type="button"
-        aria-pressed={job.status === 'applied'}
-        onclick={() => chooseStatus('applied')}
-        disabled={statusBusy}
-      >
-        Applied
-      </button>
-      <button
-        class="btn"
-        class:btn--primary={job.status === 'passed'}
-        class:btn--ghost={job.status !== 'passed'}
-        type="button"
-        aria-pressed={job.status === 'passed'}
-        onclick={() => chooseStatus('passed')}
-        disabled={statusBusy}
-      >
-        Pass
-      </button>
-    </div>
-  </header>
+  <h1>{job.title}</h1>
+  <p class="meta">
+    <span>{job.company ?? 'Unknown company'}</span>
+    {#if job.location}<span>{job.location}</span>{/if}
+    {#if posted}<span>{posted}</span>{/if}
+    <span>{sourceLabel(job.source)}</span>
+  </p>
 
-  <section class="detail__section description">
+  {#if job.fitState === 'pending'}
+    <section class="fit fit--pending">Checking fit…</section>
+  {:else if job.fitState === 'failed'}
+    <section class="fit fit--pending">{fitFailureMessage(job.fitFailure)}</section>
+  {:else if job.fit}
+    <section class="fit" aria-label="CV fit">
+      <div class="fit__head">
+        <span class="badge" data-level={String(job.fit.level)}>{job.fit.level}</span>
+        <div>
+          <div class="fit__label">{fitLabel(job.fit.level)}</div>
+          <p class="fit__sum">{job.fit.summary}</p>
+        </div>
+      </div>
+      <div class="fit__cols">
+        <div class="fit__col fit__col--yes">
+          <h3>Your CV shows</h3>
+          {#if job.fit.strengths.length > 0}
+            <ul>
+              {#each job.fit.strengths as item, index (index)}
+                <li>✓ {item}</li>
+              {/each}
+            </ul>
+          {:else}
+            <p>Nothing the posting asks for.</p>
+          {/if}
+        </div>
+        <div class="fit__col fit__col--no">
+          <h3>Not in your CV</h3>
+          {#if job.fit.gaps.length > 0}
+            <ul>
+              {#each job.fit.gaps as item, index (`gap-${index}`)}
+                <li>– {item}</li>
+              {/each}
+            </ul>
+          {:else}
+            <p>No gaps found.</p>
+          {/if}
+        </div>
+      </div>
+    </section>
+  {:else if reason}
+    <p class="matched">{reason}</p>
+  {/if}
+
+  <div class="sections" role="tablist">
+    <button class="sec" type="button" role="tab" aria-selected={section === 'desc'} onclick={() => (section = 'desc')}>
+      Description
+      {#if descriptionDraft.trim()}<span class="sec__dot" aria-hidden="true"></span>{/if}
+    </button>
+    <button class="sec" type="button" role="tab" aria-selected={section === 'letter'} onclick={() => (section = 'letter')}>
+      Cover letter
+      {#if hasLetter}<span class="sec__dot" aria-hidden="true"></span>{/if}
+    </button>
+    <button class="sec" type="button" role="tab" aria-selected={section === 'notes'} onclick={() => (section = 'notes')}>
+      Notes
+      {#if notesDraft.trim()}<span class="sec__dot" aria-hidden="true"></span>{/if}
+    </button>
+  </div>
+
+  {#if section === 'desc'}
     <div class="section__bar">
-      <h2 class="section__title">Description</h2>
       <button class="btn btn--text" type="button" onclick={() => (editingDescription = !editingDescription)}>
         {editingDescription ? 'Done' : 'Edit'}
       </button>
+      {#if descriptionDirty}
+        <button class="btn btn--primary" type="button" onclick={saveDetails} disabled={detailsSaving}>
+          {detailsSaving ? 'Saving…' : 'Save'}
+        </button>
+      {/if}
     </div>
     {#if editingDescription}
       <textarea
-        class="detail__editor field__input"
+        class="editor"
         aria-label="Description"
         bind:value={descriptionDraft}
         placeholder="Paste the role description. Cover letters use this text."
       ></textarea>
-    {:else if descriptionDraft.trim()}
-      <div class="description__text">{descriptionDraft}</div>
+    {:else if blocks.length > 0}
+      <div class="prose">
+        {#each blocks as block, index (index)}
+          {#if block.type === 'heading'}
+            <h2>{block.text}</h2>
+          {:else if block.type === 'paragraph'}
+            <p>{block.text}</p>
+          {:else}
+            <ul>
+              {#each block.items as item, itemIndex (`item-${itemIndex}`)}
+                <li>{item}</li>
+              {/each}
+            </ul>
+          {/if}
+        {/each}
+      </div>
     {:else}
-      <p class="description__empty">No description yet.</p>
+      <p class="empty">No description yet.</p>
     {/if}
-  </section>
-
-  <section class="detail__section notes">
-    <label class="field notes__field">
-      <span class="field__label">Notes</span>
-      <textarea
-        class="detail__editor detail__editor--notes field__input"
-        aria-label="Notes"
-        bind:value={notesDraft}
-        placeholder="Interview times, contacts, follow-ups."
-      ></textarea>
-    </label>
-    <div class="notes__actions">
-      {#if detailsDirty}
+  {:else if section === 'letter'}
+    {#if pendingGenerated}
+      <div class="banner">
+        <p>A new cover letter is ready. Your unsaved edits are still in the editor.</p>
+        <div class="banner__actions">
+          <button class="btn btn--primary" type="button" onclick={useGenerated}>Use new letter</button>
+          <button class="btn btn--text" type="button" onclick={keepEdits}>Keep my edits</button>
+        </div>
+      </div>
+    {/if}
+    {#if letterError}
+      <p class="form-error" role="alert">{letterError}</p>
+    {/if}
+    {#if !hasLetter}
+      <div class="letter-empty">
+        <p>
+          {writing
+            ? 'Writing a cover letter from your resume…'
+            : 'No cover letter yet. It is written from your CV and this description.'}
+        </p>
         <button
           class="btn btn--primary"
-          class:btn--busy={detailsSaving}
+          class:btn--busy={writing}
           type="button"
-          onclick={saveDetails}
-          disabled={detailsSaving}
+          onclick={writeCoverLetter}
+          disabled={writing || saving}
         >
-          {detailsSaving ? 'Saving…' : 'Save details'}
+          {writing ? 'Writing…' : 'Write cover letter'}
         </button>
-      {/if}
-      <button class="btn btn--text" type="button" onclick={removeRole} disabled={deleting || detailsSaving}>
-        {deleting ? 'Deleting…' : 'Delete role'}
-      </button>
-    </div>
-  </section>
-
-  {#if showLetter}
-    <section class="detail__section letter">
-      {#if showWritePrompt}
-        <div class="letter__prompt">
-          <p>Write a cover letter for this role.</p>
+      </div>
+    {:else}
+      <div class="pane">
+        <div class="pane__bar">
+          <p>{letterState}</p>
           <button
-            class="btn btn--primary"
+            class="btn btn--text"
             class:btn--busy={writing}
             type="button"
             onclick={writeCoverLetter}
             disabled={writing || saving}
           >
-            {writing ? 'Writing…' : 'Write cover letter'}
+            {writing ? 'Writing…' : 'Write again'}
           </button>
-        </div>
-      {/if}
-
-      <header class="letter__bar letter__bar--desktop">
-        <p class="letter__state">{letterState}</p>
-        <div class="letter__actions">
-          {#if !showWritePrompt}
-            <button
-              class="btn btn--primary"
-              class:btn--busy={writing}
-              type="button"
-              onclick={writeCoverLetter}
-              disabled={writing || saving}
-            >
-              {writing ? 'Writing…' : savedLetter.trim() ? 'Write again' : 'Write cover letter'}
-            </button>
-          {/if}
           {#if dirty}
             <button class="btn btn--ghost" class:btn--busy={saving} type="button" onclick={saveCoverLetter} disabled={saving}>
               {saving ? 'Saving…' : 'Save edits'}
             </button>
           {/if}
-          {#if letterDraft.trim()}
-            <button class="btn btn--text" type="button" onclick={copyCoverLetter} disabled={!letterDraft}>
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-          {/if}
+          <button class="btn btn--ghost" type="button" onclick={copyCoverLetter} disabled={!letterDraft}>
+            {copied ? 'Copied' : 'Copy'}
+          </button>
         </div>
-      </header>
-
-      {#if pendingGenerated}
-        <div class="banner">
-          <p>A new cover letter is ready. Your unsaved edits are still in the editor.</p>
-          <div class="banner__actions">
-            <button class="btn btn--primary" type="button" onclick={useGenerated}>Use new letter</button>
-            <button class="btn btn--text" type="button" onclick={keepEdits}>Keep my edits</button>
-          </div>
-        </div>
-      {/if}
-
-      {#if letterError}
-        <p class="form-error" role="alert">{letterError}</p>
-      {/if}
-
-      {#if writing}
-        <p class="letter__empty">Writing a cover letter from your resume…</p>
-      {:else if !savedLetter.trim() && !letterDraft.trim() && !showWritePrompt}
-        <p class="letter__empty">No cover letter yet.</p>
-      {/if}
-      <textarea class="letter__input field__input" aria-label="Cover letter" bind:value={letterDraft}></textarea>
-    </section>
-
-    <div class="detail__dock" aria-label="Cover letter actions">
-      <button
-        class="btn btn--primary"
-        class:btn--busy={writing}
-        type="button"
-        onclick={writeCoverLetter}
-        disabled={writing || saving}
-      >
-        {writing ? 'Writing…' : 'Write'}
-      </button>
-      <button class="btn btn--ghost" class:btn--busy={saving} type="button" onclick={saveCoverLetter} disabled={!dirty || saving}>
-        Save
-      </button>
-      <button class="btn btn--text" type="button" onclick={copyCoverLetter} disabled={!letterDraft}>
-        {copied ? 'Copied' : 'Copy'}
-      </button>
+        <textarea class="editor editor--letter" aria-label="Cover letter" bind:value={letterDraft}></textarea>
+      </div>
+    {/if}
+  {:else}
+    <div class="pane pane--notes">
+      <textarea
+        class="editor editor--notes"
+        aria-label="Notes"
+        bind:value={notesDraft}
+        placeholder="Interview times, contacts, follow-ups."
+      ></textarea>
+      <div class="pane__bar pane__bar--notes">
+        <button class="btn btn--primary" type="button" onclick={saveDetails} disabled={!notesDirty || detailsSaving}>
+          {detailsSaving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+      <div class="danger">
+        <button class="btn btn--text" type="button" onclick={removeRole} disabled={deleting || detailsSaving}>
+          {deleting ? 'Deleting…' : 'Delete role'}
+        </button>
+      </div>
     </div>
   {/if}
 </article>
 
 <style>
-  .detail {
-    max-width: 680px;
-    margin: 0 auto;
-    padding: 28px 32px 72px;
+  .bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     display: flex;
-    flex-direction: column;
-    gap: 14px;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 24px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .bar__state {
+    color: var(--ink-2);
+    font-size: 13px;
+    margin-right: auto;
   }
 
   .back {
     display: none;
-    width: 100%;
-    margin-bottom: 4px;
-    justify-content: center;
   }
 
-  .detail__head {
-    margin: 0;
-    padding-bottom: 16px;
-    border-bottom: 1px solid var(--separator);
+  .doc {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 28px 24px 80px;
   }
 
-  .detail__title {
-    margin: 0;
-    font-size: 28px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    line-height: 1.2;
+  h1 {
+    margin: 0 0 6px;
+    font: var(--head-weight) 28px/1.2 var(--font-head);
+    letter-spacing: -0.015em;
+  }
+
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    color: var(--ink-2);
+    font-size: 14px;
+    margin: 0 0 20px;
+  }
+
+  .meta span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .meta span:not(:last-child)::after {
+    content: '·';
+    margin: 0 8px;
+    color: var(--ink-3);
+  }
+
+  .matched {
+    margin: 0 0 20px;
+    color: var(--ink-2);
+    font-size: 14px;
   }
 
   .fit {
-    margin-top: 12px;
+    border: 1px solid var(--line);
+    border-radius: calc(var(--radius) + 2px);
+    background: var(--panel);
+    overflow: hidden;
+    margin-bottom: 24px;
   }
 
-  .fit__level {
-    margin: 0;
-    font-size: 15px;
-    font-weight: 700;
-    line-height: 1.4;
-    color: var(--ink);
+  .fit--pending {
+    padding: 12px 14px;
+    color: var(--ink-3);
   }
 
-  .fit__summary {
-    margin: 4px 0 0;
-    font-size: 15px;
-    line-height: 1.45;
-    color: var(--ink);
-  }
-
-  .fit--quiet .fit__level,
-  .fit--quiet .fit__summary {
-    font-weight: 400;
-    font-size: 14px;
-    color: var(--ink-muted);
-  }
-
-  .fit__heading {
-    margin: 12px 0 4px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--ink-muted);
-  }
-
-  .fit__list {
-    margin: 0;
-    padding-left: 18px;
-    font-size: 14px;
-    line-height: 1.45;
-  }
-
-  .fit__pending,
-  .fit__failed {
-    margin: 10px 0 0;
-    font-size: 14px;
-    color: var(--ink-muted);
-  }
-
-  .detail__sub {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 14px;
-    margin: 8px 0 0;
-    color: var(--ink-muted);
-    font-size: 14px;
-  }
-
-  .detail__reason {
-    margin: 8px 0 0;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--ink);
-    line-height: 1.4;
-  }
-
-  .detail__link {
-    color: var(--ink);
-    text-underline-offset: 2px;
-  }
-
-  .detail__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 14px;
-  }
-
-  .detail__section {
-    padding: 16px 0;
-    border-bottom: 1px solid var(--separator);
-  }
-
-  .detail__section.letter {
-    border-bottom: none;
-    padding-bottom: 0;
-  }
-
-  .section__bar {
+  .fit__head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
+    padding: 12px 14px;
   }
 
-  .section__title {
+  .fit__label {
+    font-weight: 700;
+  }
+
+  .fit__sum {
+    color: var(--ink-2);
     margin: 0;
-    font-size: 14px;
-    font-weight: 600;
   }
 
-  .description__text {
-    margin: 10px 0 0;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-size: 15px;
-    line-height: 1.55;
-    color: var(--ink);
+  .fit__cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-top: 1px solid var(--line);
   }
 
-  .description__empty {
-    margin: 10px 0 0;
-    color: var(--ink-faint);
-    font-size: 14px;
+  .fit__col {
+    padding: 12px 14px;
   }
 
-  .detail__editor {
-    display: block;
-    width: 100%;
-    min-height: 140px;
-    margin-top: 10px;
-    resize: vertical;
-    line-height: 1.55;
-    font-size: 15px;
-    background: var(--surface-raised);
+  .fit__col + .fit__col {
+    border-left: 1px solid var(--line);
   }
 
-  .detail__editor--notes {
-    min-height: 88px;
+  .fit__col h3 {
+    margin: 0 0 6px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
   }
 
-  .notes__field {
-    margin-bottom: 8px;
+  .fit__col--yes h3 {
+    color: var(--good);
   }
 
-  .notes__actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+  .fit__col--no h3 {
+    color: var(--warn);
+  }
+
+  .fit__col ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
     gap: 4px;
+    font-size: 13.5px;
   }
 
-  .letter__prompt {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-    margin-bottom: 14px;
-  }
-
-  .letter__prompt p {
+  .fit__col p {
     margin: 0;
-    font-size: 15px;
+    color: var(--ink-3);
+    font-size: 13.5px;
+  }
+
+  .sections {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 20px;
+  }
+
+  .sec {
+    border: 0;
+    background: none;
+    padding: 8px 10px;
+    color: var(--ink-2);
     font-weight: 500;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
   }
 
-  .letter__empty {
-    margin: 10px 0 0;
-    color: var(--ink-faint);
-    font-size: 14px;
+  .sec[aria-selected='true'] {
+    color: var(--ink);
+    font-weight: 600;
+    border-bottom-color: var(--ink);
   }
 
-  .letter__bar {
+  .sec__dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-left: 6px;
+    border-radius: 50%;
+    background: var(--good);
+    vertical-align: 1px;
+  }
+
+  .section__bar,
+  .pane__bar {
     display: flex;
-    justify-content: space-between;
-    gap: 16px;
     align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
   }
 
-  .letter__state {
-    margin: 0;
-    color: var(--ink-muted);
+  .pane__bar p {
+    margin: 0 auto 0 0;
+    color: var(--ink-3);
     font-size: 13px;
   }
 
-  .letter__actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 4px;
+  .prose {
+    font: var(--read-size) / 1.6 var(--font-read);
   }
 
-  .letter__input {
-    display: block;
+  .prose h2 {
+    font: 700 12px var(--font-ui);
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--ink-2);
+    margin: 26px 0 8px;
+  }
+
+  .prose h2:first-child {
+    margin-top: 0;
+  }
+
+  .prose p {
+    margin: 0 0 10px;
+    white-space: pre-wrap;
+  }
+
+  .prose ul {
+    margin: 0 0 10px;
+    padding-left: 20px;
+  }
+
+  .prose li {
+    margin-bottom: 3px;
+  }
+
+  .empty {
+    margin: 0;
+    color: var(--ink-3);
+  }
+
+  .editor {
     width: 100%;
-    min-height: 280px;
-    margin-top: 14px;
+    min-height: 320px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--panel);
+    padding: 14px 16px;
+    font: var(--read-size) / 1.6 var(--font-read);
     resize: vertical;
-    line-height: 1.65;
-    font-size: 15px;
-    background: var(--surface-raised);
+  }
+
+  .editor--notes {
+    min-height: 160px;
+    font: 14px/1.5 var(--font-ui);
+  }
+
+  .letter-empty {
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius);
+    padding: 36px 20px;
+    text-align: center;
+    color: var(--ink-2);
+  }
+
+  .letter-empty p {
+    margin: 0 0 12px;
   }
 
   .banner {
-    margin-top: 16px;
+    margin-bottom: 12px;
     padding: 2px 0 2px 12px;
     border-left: 2px solid var(--accent);
   }
 
   .banner p {
     margin: 0 0 8px;
-    font-size: 14px;
   }
 
   .banner__actions {
@@ -719,34 +763,57 @@
     align-items: center;
   }
 
-  .form-error {
-    margin-top: 12px;
+  .danger {
+    margin-top: 28px;
+  }
+
+  .pane__bar--notes {
+    margin-top: 10px;
   }
 
   @media (max-width: 800px) {
     .back {
-      display: flex;
+      display: inline-flex;
     }
 
-    .letter__bar--desktop {
+    .bar {
+      position: fixed;
+      top: auto;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+      border-bottom: 0;
+      border-top: 1px solid var(--line);
+      background: var(--panel);
+    }
+
+    .bar .btn {
+      flex: 1;
+      justify-content: center;
+      padding: 10px 8px;
+    }
+
+    .bar kbd,
+    .bar__state {
       display: none;
     }
 
-    .detail {
-      padding: 16px 16px 88px;
+    .doc {
+      padding: 16px 16px 110px;
     }
 
-    .detail__title {
-      font-size: 24px;
+    h1 {
+      font-size: 23px;
     }
 
-    .detail__actions .btn {
-      flex: 1;
-      min-height: 44px;
+    .fit__cols {
+      grid-template-columns: 1fr;
     }
 
-    .letter__bar {
-      flex-direction: column;
+    .fit__col + .fit__col {
+      border-left: 0;
+      border-top: 1px solid var(--line);
     }
   }
 </style>

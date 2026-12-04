@@ -85,7 +85,7 @@
 
   .boards__help {
     margin: 0 0 12px;
-    color: var(--ink-faint);
+    color: var(--ink-3);
     font-size: 13px;
     line-height: 1.5;
   }

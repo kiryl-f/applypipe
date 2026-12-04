@@ -86,11 +86,19 @@ export interface JobListFilters {
   minFit?: 2 | 3 | 4 | 5;
 }
 
+export interface StatusCounts {
+  new: number;
+  saved: number;
+  applied: number;
+  passed: number;
+}
+
 export interface JobListResult {
   jobs: JobDto[];
   matched: number;
   total: number;
   truncated: boolean;
+  counts: StatusCounts;
 }
 
 const LIST_CAP = 400;
@@ -373,16 +381,19 @@ export function createJobService(db: sqlite3.Database): JobService {
 
     listJobs: async (filters: JobListFilters, fit?: FitReadContext): Promise<JobListResult> => {
       const where = buildWhere(filters);
-      const matchedRow = await get<{ count: number }>(
-        db,
-        `SELECT COUNT(*) AS count FROM jobs WHERE ${where.sql}`,
-        where.params
-      );
-      const totalRow = await get<{ count: number }>(
-        db,
-        `SELECT COUNT(*) AS count FROM jobs WHERE user_id = ?`,
-        [filters.userId]
-      );
+      const [matchedRow, totalRow, countRows] = await Promise.all([
+        get<{ count: number }>(db, `SELECT COUNT(*) AS count FROM jobs WHERE ${where.sql}`, where.params),
+        get<{ count: number }>(db, `SELECT COUNT(*) AS count FROM jobs WHERE user_id = ?`, [filters.userId]),
+        all<{ status: string | null; count: number }>(
+          db,
+          `SELECT status, COUNT(*) AS count FROM jobs WHERE user_id = ? GROUP BY status`,
+          [filters.userId]
+        ),
+      ]);
+      const counts: StatusCounts = { new: 0, saved: 0, applied: 0, passed: 0 };
+      for (const row of countRows) {
+        if (isJobStatus(row.status)) counts[row.status] = row.count;
+      }
       const rows = await all<JobRow>(
         db,
         `SELECT * FROM jobs
@@ -410,6 +421,7 @@ export function createJobService(db: sqlite3.Database): JobService {
         matched,
         total: totalRow?.count ?? 0,
         truncated: matched > rows.length,
+        counts,
       };
     },
 

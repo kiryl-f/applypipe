@@ -109,7 +109,7 @@
   .login__lead {
     margin: 0 0 20px;
     font-size: 15px;
-    color: var(--ink-muted);
+    color: var(--ink-2);
     line-height: 1.45;
   }
 

@@ -3,12 +3,10 @@
   import { fetchCurrentUser, fetchNeedsSetup, logout, setUnauthorizedHandler, type User } from './lib/api';
   import { getRoute, initRouter, navigate, subscribe } from './lib/router';
   import { ROUTES, type MatchedRoute } from './lib/routes';
-  import { subscribeShellQueueHint } from './lib/shellQueue';
-  import AppSidebar from './components/AppSidebar.svelte';
+  import ProfileMenu from './components/ProfileMenu.svelte';
   import ProfilePage from './components/ProfilePage.svelte';
   import LoginForm from './components/LoginForm.svelte';
   import JobsView from './views/JobsView.svelte';
-  import AddJobView from './views/AddJobView.svelte';
 
   let user = $state<User | null>(null);
   let needsSetup = $state(false);
@@ -16,9 +14,9 @@
   let signingOut = $state(false);
   let signOutError = $state<string | null>(null);
   let route = $state<MatchedRoute>(getRoute());
-  let queueHint = $state<string | null>(null);
 
   const selectedJobId = $derived(route.name === 'jobs' ? route.jobId : null);
+  const urlTab = $derived(route.name === 'jobs' ? route.tab : null);
 
   onMount(() => {
     setUnauthorizedHandler(() => {
@@ -28,14 +26,10 @@
     const unsubRoute = subscribe((next) => {
       route = next;
     });
-    const unsubQueue = subscribeShellQueueHint((value) => {
-      queueHint = value;
-    });
     void checkSession();
     return () => {
       teardownRouter();
       unsubRoute();
-      unsubQueue();
     };
   });
 
@@ -101,123 +95,67 @@
   </div>
 {:else if !user}
   <LoginForm {needsSetup} signedin={handleSignedIn} />
+{:else if route.name === 'jobs' || route.name === 'add'}
+  <JobsView
+    {selectedJobId}
+    {urlTab}
+    addOpen={route.name === 'add'}
+    username={user.username}
+    {signingOut}
+    {signOutError}
+    onsignout={handleSignOut}
+  />
+{:else if route.name === 'profile'}
+  <div class="page">
+    <header class="top">
+      <a class="brand" href={ROUTES.jobs} data-router-link>ApplyPipe</a>
+      <ProfileMenu username={user.username} {signingOut} {signOutError} onsignout={handleSignOut} />
+    </header>
+    <ProfilePage />
+  </div>
 {:else}
-  <div class="shell">
-    <div class="shell__canvas-wrap">
-      <main
-        class="canvas"
-        class:canvas--scroll={route.name === 'profile' || route.name === 'add'}
-      >
-        {#if route.name === 'jobs'}
-          <JobsView {selectedJobId} />
-        {:else if route.name === 'profile'}
-          <ProfilePage />
-        {:else if route.name === 'add'}
-          <AddJobView />
-        {:else}
-          <div class="canvas__fallback">
-            <p>Page not found.</p>
-            <a href={ROUTES.jobs} data-router-link class="btn btn--primary">Go to Jobs</a>
-          </div>
-        {/if}
-      </main>
-      {#if signOutError}
-        <p class="form-error shell__error" role="alert">{signOutError}</p>
-      {/if}
-    </div>
-    <AppSidebar
-      {route}
-      username={user.username}
-      {signingOut}
-      {queueHint}
-      onsignout={handleSignOut}
-    />
+  <div class="missing">
+    <p>Page not found.</p>
+    <a href={ROUTES.jobs} data-router-link class="btn btn--primary">Go to Jobs</a>
   </div>
 {/if}
 
 <style>
-  .shell {
+  .page {
     height: 100vh;
     height: 100dvh;
-    display: grid;
-    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-    grid-template-areas: 'sidebar canvas';
-    background: var(--paper);
-    overflow: hidden;
-  }
-
-  .shell :global(.sidebar) {
-    grid-area: sidebar;
-  }
-
-  .shell__canvas-wrap {
-    grid-area: canvas;
-    position: relative;
     min-width: 0;
-    min-height: 0;
-    padding: var(--canvas-inset) var(--canvas-inset) var(--canvas-inset) 0;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    background: var(--bg);
+  }
+
+  .top {
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: 48px;
+    padding: 0 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
   }
 
-  .canvas {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    background: var(--surface);
-    border: 1px solid var(--separator);
-    border-radius: var(--radius-canvas);
-    box-shadow: var(--shadow-sm);
+  .brand {
+    color: var(--ink);
+    font-weight: var(--head-weight);
+    font-size: 17px;
+    letter-spacing: -0.01em;
+    text-decoration: none;
   }
 
-  .canvas--scroll :global(.page-scroll) {
-    height: 100%;
-  }
-
-  .canvas__fallback {
+  .missing {
+    min-height: 100vh;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 12px;
-    height: 100%;
-    color: var(--ink-muted);
-  }
-
-  .shell__error {
-    position: absolute;
-    bottom: calc(var(--canvas-inset) + 8px);
-    right: var(--canvas-inset);
-    margin: 0;
-    z-index: 2;
-    padding: 6px 10px;
-    background: var(--danger-soft);
-    border-radius: var(--radius);
-  }
-
-  @media (max-width: 800px) {
-    .shell {
-      grid-template-columns: 1fr;
-      grid-template-areas: 'canvas';
-    }
-
-    .shell :global(.sidebar) {
-      grid-area: unset;
-    }
-
-    .shell__canvas-wrap {
-      padding: 0;
-    }
-
-    .canvas {
-      border: none;
-      border-radius: 0;
-      box-shadow: none;
-    }
-
-    .canvas--scroll,
-    .canvas {
-      padding-bottom: 56px;
-    }
+    color: var(--ink-2);
   }
 </style>

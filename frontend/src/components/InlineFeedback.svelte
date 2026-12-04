@@ -55,6 +55,6 @@
   }
 
   .inline-feedback--info {
-    color: var(--ink-muted);
+    color: var(--ink-2);
   }
 </style>
