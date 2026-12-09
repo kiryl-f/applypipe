@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Job } from '../lib/api';
+  import { chunkBody } from '../lib/cvText';
   import { fitFailureMessage, formatAge, formatMatchReason } from '../lib/searchPresentation';
 
   interface Props {
@@ -8,12 +9,14 @@
     fresh: boolean;
     writing: boolean;
     busy: boolean;
+    cvMode: boolean;
+    scoreTitle: string;
     onselect: (id: number) => void;
     onsave: (job: Job) => void;
     onpass: (job: Job) => void;
   }
 
-  let { job, active, fresh, writing, busy, onselect, onsave, onpass }: Props = $props();
+  let { job, active, fresh, writing, busy, cvMode, scoreTitle, onselect, onsave, onpass }: Props = $props();
 
   const age = $derived(formatAge(job.postedAt, job.createdAt));
   const company = $derived(job.company?.trim() || 'Unknown company');
@@ -22,12 +25,16 @@
   const showBadge = $derived(job.fitState === 'pending' || job.fitState === 'failed' || scored);
   const low = $derived(scored && job.fit !== null && job.fit.level <= 2);
   const why = $derived.by(() => {
+    if (cvMode) return '';
     if (writing && job.status !== 'new') return 'Writing cover letter…';
     if (job.fitState === 'pending') return 'Checking fit…';
     if (job.fitState === 'failed') return fitFailureMessage(job.fitFailure);
     if (scored && job.fit) return job.fit.summary;
     return formatMatchReason(job.matchReasons) ?? '';
   });
+  const cvSnippet = $derived(
+    job.cvMatch ? chunkBody(job.cvMatch.chunk.heading, job.cvMatch.chunk.text) : ''
+  );
   const badgeLabel = $derived.by(() => {
     if (job.fitState === 'pending') return 'Checking fit';
     if (job.fitState === 'failed') return fitFailureMessage(job.fitFailure);
@@ -60,7 +67,17 @@
     {#if fresh}<b>New</b>{/if}{#if fresh && age}{' · '}{/if}{age}
   </span>
   <span class="row__meta">{company}{#if location}&nbsp;· {location}{/if}</span>
-  <span class="row__why">{why}</span>
+  {#if cvMode}
+    <span class="row__why">
+      {#if job.cvMatch}
+        <span class="row__score" title={scoreTitle}>CV {job.cvMatch.score.toFixed(2)}</span>{#if cvSnippet}&nbsp;· {cvSnippet}{/if}
+      {:else}
+        Not matched yet
+      {/if}
+    </span>
+  {:else}
+    <span class="row__why">{why}</span>
+  {/if}
   <div class="row__actions">
     {#if job.status !== 'saved'}
       <button class="btn btn--ghost" type="button" disabled={busy} aria-label="Save {job.title}" onclick={() => onsave(job)}>
@@ -171,6 +188,10 @@
     color: var(--ink-3);
     font-size: 13px;
     min-height: 1.3em;
+  }
+
+  .row__score {
+    font-family: var(--font-mono);
   }
 
   .row__actions {

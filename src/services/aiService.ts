@@ -1,5 +1,6 @@
 import axios, { AxiosInstance } from 'axios';
 import { Config } from '../config';
+import { openRouterHeaders } from './openRouterHeaders';
 import { FIT_SYSTEM_PROMPT, fitUserContent } from './fitPrompt';
 import { FitAssessment, FitJobInput, parseFitReply, trimFitText } from './fitReply';
 import { parseSuggestionReply, ProfileSuggestions, SUGGEST_SYSTEM_PROMPT, suggestUserContent } from './suggestPrompt';
@@ -35,12 +36,7 @@ export function createAIService(config: Config, client: AxiosInstance = axios): 
       { model, messages, temperature },
       {
         timeout: OPENROUTER_TIMEOUT_MS,
-        headers: {
-          Authorization: `Bearer ${config.openRouter.apiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://github.com/applypipe',
-          'X-Title': 'ApplyPipe',
-        },
+        headers: openRouterHeaders(config.openRouter.apiKey),
         validateStatus: () => true,
       }
     );

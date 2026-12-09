@@ -17,6 +17,7 @@
 
   const selectedJobId = $derived(route.name === 'jobs' ? route.jobId : null);
   const urlTab = $derived(route.name === 'jobs' ? route.tab : null);
+  const urlSort = $derived(route.name === 'jobs' ? route.sort : 'fit');
 
   onMount(() => {
     setUnauthorizedHandler(() => {
@@ -99,6 +100,7 @@
   <JobsView
     {selectedJobId}
     {urlTab}
+    {urlSort}
     addOpen={route.name === 'add'}
     username={user.username}
     {signingOut}

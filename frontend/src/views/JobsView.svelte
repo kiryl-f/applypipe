@@ -10,6 +10,7 @@
     fetchJobs,
     fetchQueueSummary,
     updateJobStatus,
+    type CvListState,
     type Job,
     type JobFacets,
     type JobList,
@@ -18,15 +19,17 @@
     type QueueSummary,
     type StatusCounts,
   } from '../lib/api';
+  import { cvScoreTitle } from '../lib/cvText';
   import { overlay } from '../lib/overlay';
   import { formatQueueActivity } from '../lib/queueActivity';
-  import { jobDetailPath, jobsTabPath, type JobsTab } from '../lib/routes';
+  import { jobDetailPath, jobsTabPath, type JobsSort, type JobsTab } from '../lib/routes';
   import { navigate } from '../lib/router';
   import { isFromLatestSearch, sourceLabel } from '../lib/searchPresentation';
 
   interface Props {
     selectedJobId: number | null;
     urlTab: JobsTab | null;
+    urlSort: JobsSort;
     addOpen: boolean;
     username: string;
     signingOut: boolean;
@@ -37,6 +40,7 @@
   let {
     selectedJobId,
     urlTab,
+    urlSort,
     addOpen,
     username,
     signingOut,
@@ -62,6 +66,10 @@
   let routeToken = 0;
 
   let tab = $state<JobsTab>('inbox');
+  let sort = $state<JobsSort>('fit');
+  let cvState = $state<CvListState | null>(null);
+  let sortOpen = $state(false);
+  let sortButton = $state<HTMLButtonElement | null>(null);
   let listedStatus = $state<JobStatus>('new');
   let chip = $state<Chip>('all');
   let query = $state('');
@@ -123,6 +131,12 @@
   const openJobs = $derived(listed.filter((job) => !isTucked(job)));
   const visibleJobs = $derived(showTucked ? [...openJobs, ...tuckedJobs] : openJobs);
   const tuckedAway = $derived(showTucked ? 0 : tuckedJobs.length);
+  const cvBlocked = $derived(cvState?.state === 'off' || cvState?.state === 'no-cv');
+  const cvReason = $derived(
+    cvState?.state === 'off' ? 'Embeddings are off' : cvState?.state === 'no-cv' ? 'Add your CV on Profile first' : ''
+  );
+  const cvActive = $derived(sort === 'cv' && (cvState?.state === 'ready' || cvState?.state === 'building'));
+  const scoreTitle = $derived(cvScoreTitle(cvState?.model ?? ''));
   const shownCount = $derived(chip === 'fresh' ? listed.length : matched);
   const tabTotal = $derived(counts[listedStatus]);
   const selected = $derived(jobs.find((job) => job.id === selectedId) ?? null);
@@ -163,9 +177,10 @@
     const adding = addOpen;
     const jobId = adding ? null : selectedJobId;
     const fromQuery = adding ? untrack(() => tab) : urlTab;
+    const fromSort = adding ? untrack(() => sort) : urlSort;
     const token = ++routeToken;
     const known = untrack(() => (jobId === null ? undefined : jobs.find((job) => job.id === jobId)));
-    void syncRoute(jobId, fromQuery, token, known, adding);
+    void syncRoute(jobId, fromQuery, fromSort, token, known, adding);
   });
 
   onMount(() => {
@@ -206,6 +221,7 @@
   async function syncRoute(
     jobId: number | null,
     fromQuery: JobsTab | null,
+    fromSort: JobsSort,
     token: number,
     known: Job | undefined,
     adding: boolean
@@ -224,10 +240,12 @@
       }
     }
     if (token !== routeToken) return;
-    const changed = nextTab !== untrack(() => tab);
+    const tabChanged = nextTab !== untrack(() => tab);
+    const sortChanged = fromSort !== untrack(() => sort);
     tab = nextTab;
-    if (changed || !initialLoaded) {
-      if (jobId === null) selectedId = null;
+    sort = fromSort;
+    if (tabChanged || sortChanged || !initialLoaded) {
+      if (jobId === null && tabChanged) selectedId = null;
       await loadJobs(jobId !== null ? { selectId: jobId } : undefined);
       return;
     }
@@ -262,7 +280,16 @@
     else if (chip === '4' || chip === '3') params.minFit = Number(chip) as 3 | 4;
     if (hasLetter !== 'any') params.hasLetter = hasLetter;
     if (postedWithin !== 'any') params.postedWithinDays = Number(postedWithin);
+    if (sort === 'cv') params.sort = 'cv';
     return params;
+  }
+
+  function listPath(nextTab: JobsTab = tab): string {
+    return jobsTabPath(nextTab, sort);
+  }
+
+  function detailPath(id: number): string {
+    return jobDetailPath(id, tab, sort);
   }
 
   function stopPolling(): void {
@@ -341,6 +368,7 @@
     matched = list.matched;
     total = list.total;
     truncated = list.truncated;
+    cvState = list.cvMatch;
     listedStatus = statusForTab(tab);
 
     const hasSelect = selectId !== undefined && list.jobs.some((job) => job.id === selectId);
@@ -387,7 +415,7 @@
         else {
           selectedId = null;
           cursorId = null;
-          navigate(jobsTabPath(tab));
+          navigate(listPath());
         }
       }
       return;
@@ -407,7 +435,7 @@
     statusError = null;
     cursorId = id;
     selectedId = id;
-    navigate(jobDetailPath(id));
+    navigate(detailPath(id));
     scrollRoleIntoView(id);
   }
 
@@ -419,12 +447,20 @@
   function backToList(): void {
     if (!confirmLeave()) return;
     selectedId = null;
-    navigate(jobsTabPath(tab));
+    navigate(listPath());
   }
 
   function chooseTab(next: JobsTab): void {
     if (!confirmLeave()) return;
-    navigate(jobsTabPath(next));
+    navigate(jobsTabPath(next, sort));
+  }
+
+  function chooseSort(next: JobsSort): void {
+    sortOpen = false;
+    if (next === 'cv' && cvBlocked) return;
+    if (next === sort) return;
+    const path = selectedId !== null ? jobDetailPath(selectedId, tab, next) : jobsTabPath(tab, next);
+    navigate(path);
   }
 
   function chooseChip(next: Chip): void {
@@ -459,14 +495,14 @@
   function requestCloseAdd(): void {
     if (addDirty && !window.confirm('Discard what you typed?')) return;
     addDirty = false;
-    if (selectedId !== null) navigate(jobDetailPath(selectedId), { replace: true });
-    else navigate(jobsTabPath(tab), { replace: true });
+    if (selectedId !== null) navigate(detailPath(selectedId), { replace: true });
+    else navigate(listPath(), { replace: true });
   }
 
   async function handleCreated(job: Job): Promise<void> {
     tab = 'inbox';
     await loadJobs({ selectId: job.id });
-    navigate(jobDetailPath(job.id), { replace: true });
+    navigate(detailPath(job.id), { replace: true });
   }
 
   async function applyStatus(job: Job, next: JobStatus): Promise<void> {
@@ -494,7 +530,7 @@
       } else if (wasOpen) {
         selectedId = null;
         cursorId = null;
-        navigate(jobsTabPath(tab));
+        navigate(listPath());
       } else cursorId = null;
     } catch (err) {
       statusError = err instanceof Error ? err.message : 'Failed to update status';
@@ -573,7 +609,7 @@
     else {
       selectedId = null;
       cursorId = neighborId;
-      navigate(jobsTabPath(tab));
+      navigate(listPath());
     }
   }
 
@@ -701,9 +737,46 @@
           {/if}
         </span>
       </div>
-      <p class="count">
-        {shownCount} of {tabTotal}{#if tuckedAway > 0}&nbsp;· {tuckedAway} tucked away{/if}
-      </p>
+      <div class="count">
+        <span class="count__text">
+          {shownCount} of {tabTotal}{#if tuckedAway > 0}&nbsp;· {tuckedAway} tucked away{/if}{#if cvState?.state === 'building'}&nbsp;· matching {cvState.embedded} of {cvState.total} roles{/if}
+        </span>
+        <span class="sort">
+          <button
+            bind:this={sortButton}
+            class="sort__btn"
+            type="button"
+            aria-expanded={sortOpen}
+            aria-haspopup="menu"
+            title={cvBlocked ? cvReason : undefined}
+            onclick={() => (sortOpen = !sortOpen)}
+          >
+            Sort: {sort === 'cv' ? 'CV match' : 'Fit'} ▾
+          </button>
+          {#if sortOpen}
+            <div
+              class="sort__menu"
+              role="menu"
+              aria-label="Sort roles"
+              use:overlay={{ onclose: () => (sortOpen = false), ignore: sortButton }}
+            >
+              <button type="button" role="menuitemradio" aria-checked={sort === 'fit'} onclick={() => chooseSort('fit')}>
+                Fit
+              </button>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={sort === 'cv'}
+                disabled={cvBlocked}
+                title={cvReason || undefined}
+                onclick={() => chooseSort('cv')}
+              >
+                CV match
+              </button>
+            </div>
+          {/if}
+        </span>
+      </div>
       {#if truncated}
         <p class="count">Showing the latest {jobs.length} matches.</p>
       {/if}
@@ -732,6 +805,8 @@
                 fresh={isFromLatestSearch(job.createdAt, queueSummary?.lastSearch?.createdAt)}
                 writing={writingIds.has(job.id)}
                 busy={statusSaving}
+                cvMode={cvActive}
+                {scoreTitle}
                 onselect={selectJob}
                 onsave={(item) => applyStatus(item, 'saved')}
                 onpass={(item) => applyStatus(item, 'passed')}
@@ -752,6 +827,8 @@
                   fresh={isFromLatestSearch(job.createdAt, queueSummary?.lastSearch?.createdAt)}
                   writing={writingIds.has(job.id)}
                   busy={statusSaving}
+                  cvMode={cvActive}
+                  {scoreTitle}
                   onselect={selectJob}
                   onsave={(item) => applyStatus(item, 'saved')}
                   onpass={(item) => applyStatus(item, 'passed')}
@@ -938,11 +1015,74 @@
   }
 
   .count {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
     margin: 0;
     padding: 0 12px 2px;
     color: var(--ink-3);
     font-size: 12px;
     line-height: 1.2;
+    min-width: 0;
+  }
+
+  .count__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sort {
+    position: relative;
+    flex: none;
+    margin-left: auto;
+  }
+
+  .sort__btn {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--ink-3);
+    font-size: 12px;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .sort__menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 20;
+    min-width: 148px;
+    padding: 4px;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+
+  .sort__menu button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: none;
+    padding: 6px 8px;
+    border-radius: var(--radius);
+    color: var(--ink);
+    font-size: 13px;
+  }
+
+  .sort__menu button[aria-checked='true'] {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .sort__menu button:disabled,
+  .sort__menu button[aria-checked='true']:disabled {
+    color: var(--ink-3);
+    background: none;
   }
 
   .rail__list {

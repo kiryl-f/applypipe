@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { config } from './config';
 import { setupDatabase } from './db/database';
 import { createJobService } from './services/jobService';
+import { createCvMatchService } from './services/cvMatchService';
 import { createJobRoutes } from './routes/jobRoutes';
 import { createQueueService } from './services/queueService';
 import { createFitService } from './services/fitService';
@@ -74,6 +75,10 @@ const db = setupDatabase(config.dbPath);
 
 const queueService = createQueueService(db);
 const jobService = createJobService(db);
+const cvMatchService = createCvMatchService(db, {
+  model: config.embed.model,
+  enabled: config.embed.sweep && config.embed.provider !== 'off',
+});
 const profileService = createProfileService(db);
 const fitService = createFitService(db);
 
@@ -82,7 +87,11 @@ const requireAuth = createRequireAuth(authService);
 
 app.use('/api/auth', createAuthRoutes(authService, { sessionTtlMs }));
 const aiAvailable = Boolean(config.openRouter.apiKey);
-app.use('/api/jobs', requireAuth, createJobRoutes(queueService, jobService, profileService, { aiAvailable }));
+app.use(
+  '/api/jobs',
+  requireAuth,
+  createJobRoutes(queueService, jobService, profileService, cvMatchService, { aiAvailable })
+);
 app.use('/api/profile', requireAuth, createProfileRoutes(profileService, queueService, fitService, { aiAvailable }));
 app.use('/api/search', requireAuth, createSearchRoutes(queueService));
 

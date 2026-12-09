@@ -27,6 +27,12 @@ export interface Config {
     dimensions: number;
     baseUrl: string;
   };
+  embed: {
+    provider: EmbedProviderName;
+    model: string;
+    dailyCap: number;
+    sweep: boolean;
+  };
   mcp: {
     port: number;
     token: string;
@@ -48,11 +54,28 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return parsed;
 }
 
+export type EmbedProviderName = 'openrouter' | 'local' | 'off';
+
+function embedProviderName(): EmbedProviderName {
+  const raw = (process.env.EMBED_PROVIDER || 'openrouter').trim().toLowerCase();
+  if (raw === 'local' || raw === 'off' || raw === 'openrouter') return raw;
+  return 'openrouter';
+}
+
+function embedModel(provider: EmbedProviderName): string {
+  const configured = process.env.EMBED_MODEL?.trim();
+  if (configured) return configured;
+  if (provider === 'local') return 'Xenova/gte-small';
+  return 'openai/text-embedding-3-small';
+}
+
 function optionalUserId(value: string | undefined): number | null {
   if (!value?.trim()) return null;
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
+
+const embedProvider = embedProviderName();
 
 export const config: Config = {
   port: Number(process.env.PORT) || 3000,
@@ -79,6 +102,12 @@ export const config: Config = {
     model: process.env.GEMINI_EMBED_MODEL || 'gemini-embedding-001',
     dimensions: embedDimensions(),
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+  },
+  embed: {
+    provider: embedProvider,
+    model: embedModel(embedProvider),
+    dailyCap: positiveInt(process.env.EMBED_DAILY_CAP, 1000),
+    sweep: process.env.EMBEDDINGS !== 'off',
   },
   mcp: {
     port: Number(process.env.MCP_PORT) || 3001,

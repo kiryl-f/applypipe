@@ -20,6 +20,7 @@ function testConfig(): Config {
     adzuna: { appId: '', appKey: '', country: 'us' },
     serper: { apiKey: '', intervalHours: 24 },
     gemini: { apiKey: '', model: '', dimensions: 768, baseUrl: '' },
+    embed: { provider: 'off', model: 'openai/text-embedding-3-small', dailyCap: 1000, sweep: false },
     mcp: { port: 0, token: '', userId: null },
     corsOrigin: 'http://localhost',
     sessionTtlMs: 1,

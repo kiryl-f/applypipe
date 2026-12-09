@@ -69,6 +69,33 @@ function migrate(db: sqlite3.Database): void {
   db.run(`CREATE INDEX IF NOT EXISTS idx_jobs_user_status ON jobs(user_id, status)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_queue_user_status ON job_queue(user_id, status)`);
+
+  db.run(`
+    CREATE TABLE IF NOT EXISTS resume_chunks (
+      user_id INTEGER NOT NULL,
+      idx INTEGER NOT NULL,
+      heading TEXT,
+      text TEXT NOT NULL,
+      PRIMARY KEY (user_id, idx),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
+  // Chunk idx repeats per user, so user_id is part of the key.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS embeddings (
+      kind TEXT NOT NULL CHECK (kind IN ('job', 'resume')),
+      ref_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      model TEXT NOT NULL,
+      dim INTEGER NOT NULL,
+      hash TEXT NOT NULL,
+      vector BLOB NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (kind, ref_id, user_id, model),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_embeddings_user_kind_model ON embeddings(user_id, kind, model)`);
 }
 
 export function setupDatabase(dbPath: string): sqlite3.Database {

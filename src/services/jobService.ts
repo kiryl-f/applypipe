@@ -45,6 +45,11 @@ export interface FitReadContext {
   aiAvailable: boolean;
 }
 
+export interface JobCvPreview {
+  score: number;
+  chunk: { heading: string | null; text: string };
+}
+
 export interface JobDto {
   id: number;
   title: string;
@@ -65,6 +70,7 @@ export interface JobDto {
   fit: JobFit | null;
   fitState: FitState;
   fitFailure: FitFailure | null;
+  cvMatch?: JobCvPreview | null;
 }
 
 export interface JobFacets {
@@ -101,7 +107,29 @@ export interface JobListResult {
   counts: StatusCounts;
 }
 
+export interface JobListOptions {
+  cap?: number;
+  /** Score every filtered id, then order before the cap. Omitted keeps fit order. */
+  cvSort?: (jobIds: number[]) => Promise<Map<number, JobCvPreview>>;
+}
+
 const LIST_CAP = 400;
+
+const FIT_ORDER = `
+  CASE WHEN status = 'new' THEN 0 ELSE 1 END ASC,
+  CASE
+    WHEN status != 'new' THEN 0
+    WHEN fit_level = 5 THEN 0
+    WHEN fit_level = 4 THEN 1
+    WHEN fit_level = 3 THEN 2
+    WHEN fit_level IS NULL THEN 3
+    WHEN fit_level = 2 THEN 4
+    ELSE 5
+  END ASC,
+  CASE WHEN status = 'new' THEN COALESCE(match_score, 0) ELSE 0 END DESC,
+  datetime(COALESCE(posted_at, created_at)) DESC,
+  id DESC
+`;
 
 const POSTED_WINDOWS: Record<number, string> = {
   1: '-1 days',
@@ -318,7 +346,7 @@ export interface RoleRef {
 export interface JobService {
   saveJob(jobData: JobInput): Promise<{ id: number }>;
   getAllJobs(): Promise<JobRecord[]>;
-  listJobs(filters: JobListFilters, fit?: FitReadContext): Promise<JobListResult>;
+  listJobs(filters: JobListFilters, fit?: FitReadContext, options?: JobListOptions): Promise<JobListResult>;
   listFacets(filters: JobListFilters): Promise<JobFacets>;
   listUrls(): Promise<string[]>;
   listDismissedUrls(userId: number): Promise<string[]>;
@@ -346,6 +374,53 @@ async function distinctValues(
     where.params
   );
   return rows.map((row) => row.value).filter((value): value is string => Boolean(value));
+}
+
+function previewScore(preview: JobCvPreview | undefined): number | null {
+  if (!preview || !Number.isFinite(preview.score)) return null;
+  return preview.score;
+}
+
+/** Fit order is only the tie-break. The cap applies after every filtered role is scored. */
+async function rowsByCvMatch(
+  db: sqlite3.Database,
+  where: WhereClause,
+  userId: number,
+  cap: number,
+  cvSort: (jobIds: number[]) => Promise<Map<number, JobCvPreview>>
+): Promise<{ rows: JobRow[]; previews: Map<number, JobCvPreview> }> {
+  const ordered = await all<{ id: number }>(
+    db,
+    `SELECT id FROM jobs WHERE ${where.sql} ORDER BY ${FIT_ORDER}`,
+    where.params
+  );
+  const ids = ordered.map((row) => row.id);
+  const previews = ids.length === 0 ? new Map<number, JobCvPreview>() : await cvSort(ids);
+  const ranked = ids.map((id, index) => ({ id, index, score: previewScore(previews.get(id)) }));
+  // Unscored roles stay in fit order, after every role that has a vector.
+  ranked.sort((a, b) => {
+    if (a.score == null && b.score == null) return a.index - b.index;
+    if (a.score == null) return 1;
+    if (b.score == null) return -1;
+    if (a.score !== b.score) return b.score - a.score;
+    return a.index - b.index;
+  });
+  const pageIds = ranked.slice(0, Math.max(0, cap)).map((row) => row.id);
+  if (pageIds.length === 0) return { rows: [], previews };
+  const marks = pageIds.map(() => '?').join(', ');
+  const loaded = await all<JobRow>(
+    db,
+    `SELECT * FROM jobs WHERE user_id = ? AND id IN (${marks})`,
+    [userId, ...pageIds]
+  );
+  const byId = new Map(loaded.map((row) => [row.id, row]));
+  return {
+    rows: pageIds.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [row] : [];
+    }),
+    previews,
+  };
 }
 
 export function createJobService(db: sqlite3.Database): JobService {
@@ -379,8 +454,9 @@ export function createJobService(db: sqlite3.Database): JobService {
       return all<JobRecord>(db, `SELECT * FROM jobs ORDER BY created_at DESC`);
     },
 
-    listJobs: async (filters: JobListFilters, fit?: FitReadContext): Promise<JobListResult> => {
+    listJobs: async (filters: JobListFilters, fit?: FitReadContext, options?: JobListOptions): Promise<JobListResult> => {
       const where = buildWhere(filters);
+      const cap = options?.cap ?? LIST_CAP;
       const [matchedRow, totalRow, countRows] = await Promise.all([
         get<{ count: number }>(db, `SELECT COUNT(*) AS count FROM jobs WHERE ${where.sql}`, where.params),
         get<{ count: number }>(db, `SELECT COUNT(*) AS count FROM jobs WHERE user_id = ?`, [filters.userId]),
@@ -394,33 +470,29 @@ export function createJobService(db: sqlite3.Database): JobService {
       for (const row of countRows) {
         if (isJobStatus(row.status)) counts[row.status] = row.count;
       }
-      const rows = await all<JobRow>(
-        db,
-        `SELECT * FROM jobs
-         WHERE ${where.sql}
-         ORDER BY
-           CASE WHEN status = 'new' THEN 0 ELSE 1 END ASC,
-           CASE
-             WHEN status != 'new' THEN 0
-             WHEN fit_level = 5 THEN 0
-             WHEN fit_level = 4 THEN 1
-             WHEN fit_level = 3 THEN 2
-             WHEN fit_level IS NULL THEN 3
-             WHEN fit_level = 2 THEN 4
-             ELSE 5
-           END ASC,
-           CASE WHEN status = 'new' THEN COALESCE(match_score, 0) ELSE 0 END DESC,
-           datetime(COALESCE(posted_at, created_at)) DESC,
-           id DESC
-         LIMIT ?`,
-        [...where.params, LIST_CAP]
-      );
       const matched = matchedRow?.count ?? 0;
+      let page: JobRow[];
+      let previews: Map<number, JobCvPreview> | undefined;
+      if (options?.cvSort) {
+        const sorted = await rowsByCvMatch(db, where, filters.userId, cap, options.cvSort);
+        page = sorted.rows;
+        previews = sorted.previews;
+      } else {
+        page = await all<JobRow>(
+          db,
+          `SELECT * FROM jobs WHERE ${where.sql} ORDER BY ${FIT_ORDER} LIMIT ?`,
+          [...where.params, cap]
+        );
+      }
       return {
-        jobs: rows.map((row) => toDto(row, fit)),
+        jobs: page.map((row) => {
+          const dto = toDto(row, fit);
+          if (previews) dto.cvMatch = previews.get(row.id) ?? null;
+          return dto;
+        }),
         matched,
         total: totalRow?.count ?? 0,
-        truncated: matched > rows.length,
+        truncated: matched > page.length,
         counts,
       };
     },
@@ -520,6 +592,9 @@ export function createJobService(db: sqlite3.Database): JobService {
             [userId, url, existing.company, existing.title]
           );
         }
+        // No foreign key from embeddings to jobs. Drop the vectors here so a
+        // deleted role cannot stay searchable while the sweep is paused or off.
+        await run(db, `DELETE FROM embeddings WHERE kind = 'job' AND ref_id = ? AND user_id = ?`, [id, userId]);
         const result = await run(db, `DELETE FROM jobs WHERE id = ? AND user_id = ?`, [id, userId]);
         await run(db, 'COMMIT');
         return result.changes > 0;

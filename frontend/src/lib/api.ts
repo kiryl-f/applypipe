@@ -28,6 +28,34 @@ export interface Job {
   fit: JobFit | null;
   fitState: FitState;
   fitFailure: FitFailure | null;
+  cvMatch?: JobCvPreview | null;
+}
+
+export interface JobCvPreview {
+  score: number;
+  chunk: { heading: string | null; text: string };
+}
+
+export type CvMatchReadiness = 'off' | 'no-cv' | 'building' | 'ready';
+
+export interface CvListState {
+  state: CvMatchReadiness;
+  embedded: number;
+  total: number;
+  model: string;
+}
+
+export interface CvRoleChunk {
+  index: number;
+  heading: string | null;
+  text: string;
+  score: number;
+}
+
+export interface CvRoleMatchResponse {
+  state: CvMatchReadiness;
+  model: string;
+  match: { score: number; chunks: CvRoleChunk[] } | null;
 }
 
 export type FitLevel = 1 | 2 | 3 | 4 | 5;
@@ -69,6 +97,7 @@ export interface JobList {
   truncated: boolean;
   counts: StatusCounts;
   facets: JobFacets;
+  cvMatch: CvListState;
 }
 
 export interface JobQuery {
@@ -81,6 +110,7 @@ export interface JobQuery {
   postedWithinDays?: number;
   fit?: 'unchecked';
   minFit?: 2 | 3 | 4 | 5;
+  sort?: 'cv';
 }
 
 export interface JobEnqueueInput {
@@ -236,6 +266,34 @@ function normalizeJob(raw: unknown): Job {
     fit: normalizeFit(record.fit),
     fitState: normalizeFitState(record.fitState, record.fit),
     fitFailure: normalizeFitFailure(record.fitFailure),
+    cvMatch: Object.prototype.hasOwnProperty.call(record, 'cvMatch') ? normalizeJobCv(record.cvMatch) : undefined,
+  };
+}
+
+function normalizeJobCv(raw: unknown): JobCvPreview | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const score = Number(record.score);
+  const chunk = record.chunk;
+  if (!Number.isFinite(score) || !chunk || typeof chunk !== 'object') return null;
+  const body = chunk as Record<string, unknown>;
+  return {
+    score,
+    chunk: {
+      heading: readString(body.heading),
+      text: readString(body.text) ?? '',
+    },
+  };
+}
+
+function normalizeCvState(raw: unknown): CvListState {
+  const record = (raw ?? {}) as Record<string, unknown>;
+  const state = record.state;
+  return {
+    state: state === 'no-cv' || state === 'building' || state === 'ready' ? state : 'off',
+    embedded: readCount(record.embedded),
+    total: readCount(record.total),
+    model: readString(record.model) ?? '',
   };
 }
 
@@ -378,10 +436,48 @@ export async function fetchJobs(query: JobQuery = {}): Promise<JobList> {
       truncated: data.truncated === true,
       counts: normalizeCounts(data.counts),
       facets: normalizeFacets(data.facets),
+      cvMatch: normalizeCvState(data.cvMatch),
     };
   } catch (error) {
     throw new Error(extractErrorMessage(error, 'Failed to load jobs'));
   }
+}
+
+export async function fetchCvMatch(id: number): Promise<CvRoleMatchResponse> {
+  try {
+    const { data } = await client.get<Record<string, unknown>>(`/jobs/${id}/cv-match`);
+    const state = data.state;
+    const match = data.match;
+    return {
+      state: state === 'no-cv' || state === 'building' || state === 'ready' ? state : 'off',
+      model: readString(data.model) ?? '',
+      match: normalizeRoleMatch(match),
+    };
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to match CV'));
+  }
+}
+
+function normalizeRoleMatch(raw: unknown): CvRoleMatchResponse['match'] {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const score = Number(record.score);
+  if (!Number.isFinite(score) || !Array.isArray(record.chunks)) return null;
+  const chunks: CvRoleChunk[] = [];
+  for (const item of record.chunks) {
+    if (!item || typeof item !== 'object') continue;
+    const chunk = item as Record<string, unknown>;
+    const chunkScore = Number(chunk.score);
+    const index = Number(chunk.index);
+    if (!Number.isFinite(chunkScore) || !Number.isInteger(index)) continue;
+    chunks.push({
+      index,
+      heading: readString(chunk.heading),
+      text: readString(chunk.text) ?? '',
+      score: chunkScore,
+    });
+  }
+  return { score, chunks };
 }
 
 export async function fetchJob(id: number): Promise<Job> {

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { isUniqueConstraint } from '../db/errors';
 import { sessionUserId } from '../middleware/requireAuth';
+import { CvMatchService } from '../services/cvMatchService';
 import { FitReadContext, isJobStatus, JobDto, JobInput, JobListFilters, JobService, JobStatus } from '../services/jobService';
 import { ProfileService } from '../services/profileService';
 import { QueueService } from '../services/queueService';
@@ -137,6 +138,7 @@ export function createJobRoutes(
   queueService: QueueService,
   jobService: JobService,
   profileService: ProfileService,
+  cvMatchService: CvMatchService,
   options: { aiAvailable: boolean }
 ): Router {
   const router = Router();
@@ -164,8 +166,15 @@ export function createJobRoutes(
     try {
       const filters = filtersFromQuery(userId, req.query);
       const fit = await readFit(userId);
+      const cvState = await cvMatchService.cvMatchState(userId);
+      const sortCv =
+        queryString(req.query.sort) === 'cv' && (cvState.state === 'ready' || cvState.state === 'building');
       const [list, facets] = await Promise.all([
-        jobService.listJobs(filters, fit),
+        jobService.listJobs(
+          filters,
+          fit,
+          sortCv ? { cvSort: (ids) => cvMatchService.previews(userId, ids) } : undefined
+        ),
         jobService.listFacets(filters),
       ]);
       res.json({
@@ -176,6 +185,12 @@ export function createJobRoutes(
         counts: list.counts,
         jobs: list.jobs,
         facets,
+        cvMatch: {
+          state: cvState.state,
+          embedded: cvState.embedded,
+          total: cvState.total,
+          model: cvState.model,
+        },
       });
     } catch (err) {
       console.error(`Failed to fetch jobs (userId=${userId}):`, err);
@@ -190,6 +205,35 @@ export function createJobRoutes(
       res.json(summary);
     } catch (err) {
       res.status(500).json({ error: 'Failed to fetch queue status' });
+    }
+  });
+
+  router.get('/:id/cv-match', async (req, res) => {
+    const userId = sessionUserId(req);
+    const id = routeId(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid job ID' });
+      return;
+    }
+    try {
+      const job = await jobService.getById(id, userId);
+      if (!job) {
+        res.status(404).json({ error: 'Job not found' });
+        return;
+      }
+      const cvState = await cvMatchService.cvMatchState(userId);
+      const match =
+        cvState.state === 'off' || cvState.state === 'no-cv'
+          ? null
+          : await cvMatchService.matchForRole(userId, id);
+      res.json({
+        state: cvState.state,
+        model: cvState.model,
+        match,
+      });
+    } catch (err) {
+      console.error(`Failed to match CV (userId=${userId}, jobId=${id}):`, err);
+      res.status(500).json({ error: 'Failed to match CV' });
     }
   });
 

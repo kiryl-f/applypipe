@@ -21,6 +21,7 @@ function testConfig(serper: Partial<Config['serper']> = {}): Config {
     adzuna: { appId: '', appKey: '', country: 'us' },
     serper: { apiKey: 'test-key', intervalHours: 24, ...serper },
     gemini: { apiKey: '', model: '', dimensions: 768, baseUrl: '' },
+    embed: { provider: 'off', model: 'openai/text-embedding-3-small', dailyCap: 1000, sweep: false },
     mcp: { port: 0, token: '', userId: null },
     corsOrigin: '',
     sessionTtlMs: 1,

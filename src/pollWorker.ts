@@ -9,6 +9,9 @@ import { createSearchService } from './services/searchService';
 import { createSearchScheduler } from './services/searchSchedule';
 import { createFitService } from './services/fitService';
 import { createFitScheduler } from './services/fitSchedule';
+import { createEmbedSweep } from './embeddings/embedSweep';
+import { createEmbeddingProvider, isLocalProvider } from './embeddings/provider';
+import { createEmbeddingService } from './services/embeddingService';
 import { handleFitCheck } from './services/handleFitCheck';
 import { handleProfileSuggest } from './services/handleProfileSuggest';
 import { logger } from './utils/logger';
@@ -37,6 +40,17 @@ const fitScheduler = createFitScheduler(queueService, profileService, fitService
   dailyCap: config.fitDailyCap,
 });
 const aiAvailable = Boolean(config.openRouter.apiKey);
+const embeddingProvider = createEmbeddingProvider(config);
+const embeddingService = createEmbeddingService(db, embeddingProvider, {
+  model: config.embed.model,
+  dailyCap: config.embed.dailyCap,
+});
+const embedSweep = createEmbedSweep({
+  enabled: config.embed.sweep && embeddingProvider !== null,
+  prepare: embeddingProvider && isLocalProvider(embeddingProvider) ? () => embeddingProvider.prepare() : undefined,
+  profileService,
+  embeddingService,
+});
 
 let isRunning = true;
 
@@ -136,6 +150,7 @@ async function pollQueue(): Promise<void> {
     try {
       await searchScheduler.enqueueDue();
       await fitScheduler.enqueueDue();
+      await embedSweep.run();
       const item = await queueService.leaseNextJob(WORKER_ID);
       if (!item) {
         await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));

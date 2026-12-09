@@ -17,6 +17,7 @@
     formatWhen,
     sourceLabel,
   } from '../lib/searchPresentation';
+  import CvMatch from './CvMatch.svelte';
   import InlineFeedback from './InlineFeedback.svelte';
 
   interface Props {
@@ -372,6 +373,8 @@
   {:else if reason}
     <p class="matched">{reason}</p>
   {/if}
+
+  <CvMatch jobId={job.id} />
 
   <div class="sections" role="tablist">
     <button class="sec" type="button" role="tab" aria-selected={section === 'desc'} onclick={() => (section = 'desc')}>
