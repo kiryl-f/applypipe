@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { logger } from '../utils/logger';
 dotenv.config();
 
 export interface Config {
@@ -16,10 +17,6 @@ export interface Config {
     appId: string;
     appKey: string;
     country: string;
-  };
-  serper: {
-    apiKey: string;
-    intervalHours: number;
   };
   gemini: {
     apiKey: string;
@@ -93,10 +90,6 @@ export const config: Config = {
     appKey: process.env.ADZUNA_APP_KEY || '',
     country: process.env.ADZUNA_COUNTRY || 'us',
   },
-  serper: {
-    apiKey: process.env.SERPER_API_KEY || '',
-    intervalHours: positiveInt(process.env.SERPER_INTERVAL_HOURS, 24),
-  },
   gemini: {
     apiKey: process.env.GEMINI_API_KEY || '',
     model: process.env.GEMINI_EMBED_MODEL || 'gemini-embedding-001',
@@ -117,3 +110,9 @@ export const config: Config = {
   corsOrigin: 'http://localhost:5173',
   sessionTtlMs: 7 * 24 * 60 * 60 * 1000
 };
+
+export function warnIfUnusedSerperKey(): void {
+  if (process.env.SERPER_API_KEY?.trim()) {
+    logger.warn('SERPER_API_KEY is set but Serper has no jobs endpoint; Google Jobs is disabled.');
+  }
+}

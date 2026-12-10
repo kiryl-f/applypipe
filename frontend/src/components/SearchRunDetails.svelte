@@ -1,36 +1,55 @@
 <script lang="ts">
-  import type { SearchRun } from '../lib/api';
-  import { sourceDetail, visibleSearchNote } from '../lib/searchPresentation';
+  import type { SearchProgress, SearchRun, SourceSummary } from '../lib/api';
+  import { ROUTES } from '../lib/routes';
+  import { explainRun, sourceSummaryLine } from '../lib/searchPresentation';
 
   interface Props {
     run: SearchRun | null;
     searching: boolean;
+    progress: SearchProgress | null;
   }
 
-  let { run, searching }: Props = $props();
+  let { run, searching, progress }: Props = $props();
 
-  const notes = $derived((run?.notes ?? []).filter(visibleSearchNote));
-  const visible = $derived(!searching && run !== null && (run.summaries.length > 0 || notes.length > 0));
+  const explanation = $derived(!searching && run ? explainRun(run) : null);
+  const rows = $derived<SourceSummary[]>(searching ? (progress?.summaries ?? []) : (run?.summaries ?? []));
+  const locations = $derived(searching ? (progress?.locations ?? []) : (run?.locations ?? []));
+  const visible = $derived(searching || explanation !== null);
 </script>
 
-{#if visible && run}
+{#if visible}
   <div class="run">
-    {#if run.summaries.length > 0}
+    {#if searching}
+      <p class="run__headline">
+        {progress ? `Searching ${progress.source} (${progress.index} of ${progress.total})…` : 'Searching…'}
+      </p>
+    {:else if explanation}
+      <p class="run__headline" class:run__headline--error={explanation.headlineError}>{explanation.headline}</p>
+      {#if explanation.details.length > 0}
+        <ul class="run__notes">
+          {#each explanation.details as detail, index (index)}
+            <li class:run__row--error={detail.error}>{detail.text}</li>
+          {/each}
+        </ul>
+      {/if}
+    {/if}
+    {#if rows.length > 0}
       <ul class="run__sources">
-        {#each run.summaries as row, index (`${row.source}-${index}`)}
+        {#each rows as row, index (`${row.source}-${index}`)}
           <li class="run__row" class:run__row--error={row.errors > 0 && row.fetched === 0}>
-            {sourceDetail(row)}
+            <p>{sourceSummaryLine(row, locations)}</p>
+            {#if row.nearMisses.length > 0}
+              <ul class="run__misses">
+                {#each row.nearMisses as miss (`${miss.reason}-${miss.title}-${miss.detail}`)}
+                  <li>{miss.title} — {miss.detail}</li>
+                {/each}
+              </ul>
+            {/if}
           </li>
         {/each}
       </ul>
     {/if}
-    {#if notes.length > 0}
-      <ul class="run__notes">
-        {#each notes as note, index (index)}
-          <li>{note}</li>
-        {/each}
-      </ul>
-    {/if}
+    <a class="run__edit" href={ROUTES.profile} data-router-link>Edit search settings</a>
   </div>
 {/if}
 
@@ -40,18 +59,28 @@
     line-height: 1.4;
   }
 
-  .run__sources,
-  .run__notes {
-    list-style: none;
+  .run__headline {
     margin: 0;
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .run__headline--error {
+    color: var(--danger);
+  }
+
+  .run__sources,
+  .run__notes,
+  .run__misses {
+    list-style: none;
+    margin: 8px 0 0;
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
   }
 
   .run__notes {
-    margin-top: 8px;
     color: var(--ink-2);
   }
 
@@ -59,7 +88,24 @@
     color: var(--ink);
   }
 
+  .run__row p {
+    margin: 0;
+  }
+
   .run__row--error {
     color: var(--danger);
+  }
+
+  .run__misses {
+    margin-top: 4px;
+    color: var(--ink-2);
+    font-weight: 400;
+  }
+
+  .run__edit {
+    display: inline-block;
+    margin-top: 10px;
+    color: var(--accent);
+    font-weight: 600;
   }
 </style>

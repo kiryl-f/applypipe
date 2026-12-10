@@ -1,4 +1,4 @@
-import { config } from './config/index';
+import { config, warnIfUnusedSerperKey } from './config/index';
 import { all } from './db/query';
 import { setupDatabase } from './db/database';
 import { createSearchService } from './services/searchService';
@@ -36,6 +36,7 @@ async function main() {
   }
 }
 
+warnIfUnusedSerperKey();
 main().catch((err) => {
   console.error('Fatal scraper error:', err);
   process.exit(1);

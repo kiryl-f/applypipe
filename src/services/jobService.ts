@@ -341,6 +341,7 @@ function buildWhere(filters: JobListFilters, options?: { skipCompany?: boolean }
 export interface RoleRef {
   company: string | null;
   title: string | null;
+  dismissed: boolean;
 }
 
 export interface JobService {
@@ -519,10 +520,21 @@ export function createJobService(db: sqlite3.Database): JobService {
 
     listRoleRefs: async (userId: number): Promise<RoleRef[]> => {
       const [current, dismissed] = await Promise.all([
-        all<RoleRef>(db, `SELECT company, title FROM jobs WHERE user_id = ?`, [userId]),
-        all<RoleRef>(db, `SELECT company, title FROM dismissed_urls WHERE user_id = ?`, [userId]),
+        all<{ company: string | null; title: string | null }>(
+          db,
+          `SELECT company, title FROM jobs WHERE user_id = ?`,
+          [userId]
+        ),
+        all<{ company: string | null; title: string | null }>(
+          db,
+          `SELECT company, title FROM dismissed_urls WHERE user_id = ?`,
+          [userId]
+        ),
       ]);
-      return [...current, ...dismissed];
+      return [
+        ...current.map((row) => ({ ...row, dismissed: false })),
+        ...dismissed.map((row) => ({ ...row, dismissed: true })),
+      ];
     },
 
     getById: async (id: number, userId: number, fit?: FitReadContext): Promise<JobDto | null> => {

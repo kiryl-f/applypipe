@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import path from 'node:path';
 import fs from 'node:fs';
-import { config } from './config';
+import { config, warnIfUnusedSerperKey } from './config';
 import { setupDatabase } from './db/database';
 import { createJobService } from './services/jobService';
 import { createCvMatchService } from './services/cvMatchService';
@@ -120,6 +120,8 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   logger.error(`Unhandled error: ${err.message}`, { stack: err.stack, url: req.originalUrl });
   res.status(500).json({ error: 'Internal Server Error' });
 });
+
+warnIfUnusedSerperKey();
 
 app.listen(config.port, () => {
   logger.info(`🚀 ApplyPipe backend running on port ${config.port}`);

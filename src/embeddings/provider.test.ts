@@ -11,7 +11,6 @@ function config(overrides: { provider: Config['embed']['provider']; apiKey?: str
     openRouter: { apiKey: overrides.apiKey ?? '', model: '', fitModel: '', endpoint: '' },
     fitDailyCap: 200,
     adzuna: { appId: '', appKey: '', country: 'us' },
-    serper: { apiKey: '', intervalHours: 24 },
     gemini: { apiKey: '', model: '', dimensions: 768, baseUrl: '' },
     embed: {
       provider: overrides.provider,

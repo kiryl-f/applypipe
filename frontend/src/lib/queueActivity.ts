@@ -4,10 +4,8 @@ export function formatQueueActivity(summary: QueueSummary | null, jobs: Job[]): 
   if (!summary) return null;
   const tasks = summary.tasks ?? [];
   const writingTasks = tasks.filter((task) => task.type === 'cover_letter' && task.status === 'PROCESSING');
-  const searching = tasks.some((task) => task.type === 'search' && task.status === 'PROCESSING');
   const fitCount = tasks.filter((task) => task.type === 'fit_check').length;
   const parts: string[] = [];
-  if (searching) parts.push('Searching boards…');
   if (fitCount > 0) {
     parts.push(`Checking fit for ${fitCount} ${fitCount === 1 ? 'role' : 'roles'}…`);
   }

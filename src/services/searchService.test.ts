@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AxiosInstance } from 'axios';
 import sqlite3 from 'sqlite3';
 import type { Config } from '../config';
 import { setupDatabase } from '../db/database';
-import { all, get, run } from '../db/query';
+import { all, run } from '../db/query';
+import { JobScraper, ScrapedJob } from '../scraper/types';
 import { createJobService } from './jobService';
 import { createProfileService } from './profileService';
-import { createSearchService, googleJobsDue, roleKey } from './searchService';
+import { SearchSourceSummary } from './queueService';
+import { createSearchService, roleKey } from './searchService';
 
-const HOUR = 60 * 60 * 1000;
-
-function testConfig(serper: Partial<Config['serper']> = {}): Config {
+function testConfig(): Config {
   return {
     port: 0,
     dbPath: ':memory:',
@@ -19,7 +18,6 @@ function testConfig(serper: Partial<Config['serper']> = {}): Config {
     openRouter: { apiKey: '', model: '', fitModel: '', endpoint: '' },
     fitDailyCap: 200,
     adzuna: { appId: '', appKey: '', country: 'us' },
-    serper: { apiKey: 'test-key', intervalHours: 24, ...serper },
     gemini: { apiKey: '', model: '', dimensions: 768, baseUrl: '' },
     embed: { provider: 'off', model: 'openai/text-embedding-3-small', dailyCap: 1000, sweep: false },
     mcp: { port: 0, token: '', userId: null },
@@ -34,39 +32,33 @@ async function openDb(): Promise<sqlite3.Database> {
   return db;
 }
 
-function trackingClient(
-  handler: () => { status: number; data: unknown },
-  calls: Array<Record<string, string>>
-): AxiosInstance {
+function stubScraper(company: string, jobs: ScrapedJob[], fail?: string): JobScraper {
   return {
-    post: async (_url: string, data?: Record<string, string>) => {
-      calls.push(data ?? {});
-      return handler();
+    name: `greenhouse:${company.toLowerCase()}`,
+    company,
+    scrape: async () => {
+      if (fail) throw new Error(fail);
+      return jobs;
     },
-  } as unknown as AxiosInstance;
+  };
 }
 
-const page = {
-  jobs: [
-    {
-      title: 'Barista',
-      companyName: 'Starbucks',
-      location: 'Austin, TX',
-      via: 'LinkedIn',
-      description: 'Coffee drinks',
-      extensions: ['4 days ago'],
-      relatedLinks: [{ text: 'LinkedIn', link: 'https://www.linkedin.com/jobs/view/starbucks-barista' }],
-    },
-    {
-      title: 'Barista',
-      companyName: 'Blue Bottle',
-      location: 'Austin, TX',
-      via: 'Indeed',
-      description: 'Coffee drinks',
-      relatedLinks: [{ text: 'Indeed', link: 'https://www.indeed.com/viewjob?jk=blue-bottle' }],
-    },
-  ],
-};
+function role(partial: Partial<ScrapedJob> & Pick<ScrapedJob, 'title' | 'url'>): ScrapedJob {
+  return { company: 'Acme', ...partial };
+}
+
+function balances(summary: SearchSourceSummary): number {
+  return (
+    (summary.droppedTitle ?? 0) +
+    (summary.droppedExcluded ?? 0) +
+    (summary.droppedLocation ?? 0) +
+    summary.alreadyHad +
+    (summary.dismissed ?? 0) +
+    summary.added +
+    (summary.overCap ?? 0) +
+    (summary.saveErrors ?? 0)
+  );
+}
 
 test('role keys ignore case, punctuation, and extra spaces', () => {
   assert.equal(roleKey('Starbucks, Inc.', 'Barista!'), roleKey('starbucks   inc', 'barista'));
@@ -74,90 +66,94 @@ test('role keys ignore case, punctuation, and extra spaces', () => {
   assert.equal(roleKey('Acme', '   '), null);
 });
 
-test('google jobs is due again at the end of the interval', () => {
-  const now = Date.parse('2026-11-30T12:00:00.000Z');
-  const recent = new Date(now - 24 * HOUR + 1).toISOString();
-  const due = new Date(now - 24 * HOUR).toISOString();
-  assert.equal(googleJobsDue(null, now, 24 * HOUR), true);
-  assert.equal(googleJobsDue(recent, now, 24 * HOUR), false);
-  assert.equal(googleJobsDue(due, now, 24 * HOUR), true);
-  assert.equal(googleJobsDue('not a date', now, 24 * HOUR), true);
-});
-
-test('a missing Serper key skips Google Jobs and does not call the client', async () => {
+test('a run without Adzuna keys skips that source and does not mention Google Jobs', async () => {
   const db = await openDb();
   const profiles = createProfileService(db);
-  await profiles.saveProfile(1, { titleTerms: ['Barista'], locations: ['Austin, TX'] });
-  const calls: Array<Record<string, string>> = [];
-  const search = createSearchService(db, testConfig({ apiKey: '' }), {
-    googleJobsClient: trackingClient(() => {
-      throw new Error('client should not be called');
-    }, calls),
-  });
+  await profiles.saveProfile(1, { titleTerms: ['Marketing'] });
+  const search = createSearchService(db, testConfig(), { scrapers: [] });
 
   const result = await search.runForUser(1);
 
-  assert.equal(calls.length, 0);
   assert.equal(result.summaries.length, 0);
-  assert.ok(result.notes.includes('Google Jobs skipped: add a Serper key to include LinkedIn listings.'));
-  assert.equal(await profiles.getGoogleJobsAt(1), null);
+  assert.ok(
+    result.notes.includes('Adzuna skipped: add ADZUNA_APP_ID and ADZUNA_APP_KEY to search beyond company boards.')
+  );
+  assert.equal(result.notes.some((note) => /google jobs|serper/i.test(note)), false);
+  db.close();
 });
 
-test('a run inside the 24 hour window does not call the client', async () => {
-  const db = await openDb();
-  const profiles = createProfileService(db);
-  await profiles.saveProfile(1, { titleTerms: ['Barista'] });
-  const stamp = new Date(Date.now() - 2 * HOUR).toISOString();
-  await profiles.markGoogleJobsAttempt(1, stamp);
-  const calls: Array<Record<string, string>> = [];
-  const search = createSearchService(db, testConfig(), {
-    googleJobsClient: trackingClient(() => {
-      throw new Error('client should not be called');
-    }, calls),
-  });
-
-  const result = await search.runForUser(1);
-
-  assert.equal(calls.length, 0);
-  assert.ok(result.notes.includes('Google Jobs skipped: already searched in the last 24 hours.'));
-  assert.equal(await profiles.getGoogleJobsAt(1), stamp);
-});
-
-test('google jobs stores the board and skips a repeat run', async () => {
+test('every fetched role lands in one bucket, including near misses', async () => {
   const db = await openDb();
   const profiles = createProfileService(db);
   const jobs = createJobService(db);
-  await profiles.saveProfile(1, { titleTerms: ['Barista'], locations: ['Remote', 'Austin, TX'] });
-  const calls: Array<Record<string, string>> = [];
-  const search = createSearchService(db, testConfig(), {
-    googleJobsClient: trackingClient(() => ({ status: 200, data: page }), calls),
+  await profiles.saveProfile(1, {
+    titleTerms: ['Marketing'],
+    excludeTerms: ['intern'],
+    locations: ['remote'],
   });
+  const kept = await jobs.saveJob({
+    title: 'Marketing Coordinator',
+    company: 'Acme',
+    url: 'https://example.com/had',
+    source: 'greenhouse',
+    user_id: 1,
+  });
+  assert.ok(kept.id);
+  const removed = await jobs.saveJob({
+    title: 'Marketing Producer',
+    company: 'Acme',
+    url: 'https://example.com/gone',
+    source: 'greenhouse',
+    user_id: 1,
+  });
+  assert.equal(await jobs.deleteJob(removed.id, 1), true);
 
-  const first = await search.runForUser(1);
-  const saved = await all<{ title: string; company: string; source: string; url: string; posted_at: string | null }>(
+  const extras = Array.from({ length: 42 }, (_, index) =>
+    role({
+      title: `Marketing Associate ${index + 1}`,
+      url: `https://example.com/new-${index + 1}`,
+      location: 'Remote',
+    })
+  );
+  const scraped: ScrapedJob[] = [
+    role({ title: 'Engineer', url: 'https://example.com/engineer' }),
+    role({ title: 'Marketing Intern', url: 'https://example.com/intern' }),
+    role({ title: 'Marketing Manager', url: 'https://example.com/hybrid-sf', location: 'Hybrid - San Francisco' }),
+    role({ title: 'Marketing Lead', url: 'https://example.com/hybrid', location: 'Hybrid' }),
+    role({ title: 'Marketing Designer', url: 'https://example.com/distributed', location: 'Distributed; Hybrid' }),
+    role({ title: 'Marketing Coordinator', url: 'https://example.com/coordinator-new', location: 'Remote' }),
+    role({ title: 'Marketing Producer', url: 'https://example.com/producer-new', location: 'Remote' }),
+    role({ title: 'Marketing Associate', url: '', location: 'Remote' }),
+    ...extras,
+  ];
+
+  const search = createSearchService(db, testConfig(), { scrapers: [stubScraper('Cloudflare', scraped)] });
+  const result = await search.runForUser(1);
+  const summary = result.summaries[0];
+
+  assert.equal(summary.fetched, scraped.length);
+  assert.equal(balances(summary), summary.fetched);
+  assert.equal(summary.droppedTitle, 1);
+  assert.equal(summary.droppedExcluded, 1);
+  assert.equal(summary.droppedLocation, 2);
+  assert.equal(summary.alreadyHad, 1);
+  assert.equal(summary.dismissed, 1);
+  assert.equal(summary.saveErrors, 1);
+  assert.equal(summary.added, 40);
+  assert.equal(summary.overCap, 3);
+  assert.deepEqual(summary.nearMisses, [
+    { title: 'Marketing Intern', reason: 'excluded', detail: 'intern' },
+    { title: 'Marketing Manager', reason: 'location', detail: 'Hybrid - San Francisco' },
+    { title: 'Marketing Lead', reason: 'location', detail: 'Hybrid' },
+  ]);
+  const saved = await all<{ title: string; location: string | null }>(
     db,
-    `SELECT title, company, source, url, posted_at FROM jobs WHERE user_id = 1 ORDER BY id`
+    `SELECT title, location FROM jobs WHERE user_id = 1 AND url = ?`,
+    ['https://example.com/distributed']
   );
-
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].q, 'Barista');
-  assert.equal(calls[0].gl, 'us');
-  assert.equal(calls[0].location, 'Austin, TX');
-  assert.equal(first.summaries.length, 1);
-  assert.equal(first.summaries[0].company, 'Google Jobs');
-  assert.equal(first.summaries[0].added, 2);
-  assert.deepEqual(
-    saved.map((row) => row.source),
-    ['linkedin', 'indeed']
-  );
-  assert.equal(saved[0].url, 'https://www.linkedin.com/jobs/view/starbucks-barista');
-  assert.equal(saved[0].posted_at, null);
-  assert.ok(await profiles.getGoogleJobsAt(1));
-
-  const second = await search.runForUser(1);
-  assert.equal(calls.length, 1);
-  assert.ok(second.notes.includes('Google Jobs skipped: already searched in the last 24 hours.'));
-  assert.equal((await jobs.listJobs({ userId: 1 })).jobs.length, 2);
+  assert.equal(saved[0]?.title, 'Marketing Designer');
+  assert.equal(saved[0]?.location, 'Distributed; Hybrid');
+  db.close();
 });
 
 test('the same company and title is skipped for passed and deleted roles', async () => {
@@ -182,86 +178,60 @@ test('the same company and title is skipped for passed and deleted roles', async
     user_id: 1,
   });
   assert.equal(await jobs.deleteJob(removed.id, 1), true);
-  const dismissed = await get<{ company: string | null; title: string | null }>(
-    db,
-    `SELECT company, title FROM dismissed_urls WHERE user_id = 1 AND url = ?`,
-    ['https://jobs.lever.co/bluebottle/old']
-  );
-  assert.deepEqual(dismissed, { company: 'Blue Bottle', title: 'Barista' });
 
-  const calls: Array<Record<string, string>> = [];
   const search = createSearchService(db, testConfig(), {
-    googleJobsClient: trackingClient(
-      () => ({
-        status: 200,
-          data: {
-          jobs: [
-            {
-              title: 'Barista',
-              companyName: 'Starbucks, Inc.',
-              via: 'LinkedIn',
-              relatedLinks: [{ link: 'https://www.linkedin.com/jobs/view/starbucks-new' }],
-            },
-            {
-              title: 'Barista',
-              companyName: 'Blue   Bottle',
-              via: 'Indeed',
-              relatedLinks: [{ link: 'https://www.indeed.com/viewjob?jk=blue-new' }],
-            },
-            {
-              title: 'Barista',
-              companyName: 'Peet’s Coffee',
-              via: 'ZipRecruiter',
-              relatedLinks: [{ link: 'https://www.ziprecruiter.com/peets-barista' }],
-            },
-          ],
-        },
-      }),
-      calls
-    ),
+    scrapers: [
+      stubScraper('Cafe', [
+        role({ title: 'Barista', company: 'Starbucks, Inc.', url: 'https://example.com/starbucks-new' }),
+        role({ title: 'Barista', company: 'Blue   Bottle', url: 'https://example.com/blue-new' }),
+        role({ title: 'Barista', company: 'Peet’s Coffee', url: 'https://example.com/peets' }),
+      ]),
+    ],
   });
 
   const result = await search.runForUser(1);
-  const rows = await all<{ company: string; url: string; source: string }>(
+  const rows = await all<{ company: string; url: string }>(
     db,
-    `SELECT company, url, source FROM jobs WHERE user_id = 1 ORDER BY id`
+    `SELECT company, url FROM jobs WHERE user_id = 1 ORDER BY id`
   );
 
   assert.equal(result.summaries[0].added, 1);
-  assert.equal(result.summaries[0].alreadyHad, 2);
+  assert.equal(result.summaries[0].alreadyHad, 1);
+  assert.equal(result.summaries[0].dismissed, 1);
+  assert.equal(balances(result.summaries[0]), result.summaries[0].fetched);
   assert.equal(rows.length, 2);
   assert.equal(rows[1].company, 'Peet’s Coffee');
-  assert.equal(rows[1].source, 'ziprecruiter');
-  assert.equal(
-    rows.some((row) => row.url === 'https://www.linkedin.com/jobs/view/starbucks-new'),
-    false
-  );
+  db.close();
 });
 
-test('a failed Google Jobs response is that source’s error and spends the daily run', async () => {
+test('a failed board is that source’s error and the next board still runs', async () => {
   const db = await openDb();
   const profiles = createProfileService(db);
-  await profiles.saveProfile(1, { titleTerms: ['Barista', 'Chef', 'Baker', 'Cook', 'Host'] });
-  let calls = 0;
+  await profiles.saveProfile(1, { titleTerms: ['Marketing'] });
+  const steps: string[] = [];
   const search = createSearchService(db, testConfig(), {
-    googleJobsClient: {
-      post: async () => {
-        calls += 1;
-        return { status: 401, data: { error: 'Invalid API key' } };
-      },
-    } as unknown as AxiosInstance,
+    scrapers: [
+      stubScraper('Vercel', [], 'Greenhouse API (nope) failed with status 404'),
+      stubScraper('Cloudflare', [role({ title: 'Marketing Manager', url: 'https://example.com/ok', location: 'Remote' })]),
+    ],
   });
 
-  const first = await search.runForUser(1);
-  assert.equal(calls, 4);
-  assert.equal(first.summaries.length, 1);
-  assert.equal(first.summaries[0].errors, 1);
-  assert.match(first.summaries[0].errorMessage ?? '', /Invalid API key/);
-  assert.ok(first.notes.includes('Google Jobs searched the first 4 job titles.'));
-  assert.ok(await profiles.getGoogleJobsAt(1));
+  const result = await search.runForUser(1, {
+    onProgress: (progress) => {
+      steps.push(`${progress.step}:${progress.source}:${progress.index}/${progress.total}`);
+    },
+  });
 
-  const second = await search.runForUser(1);
-  assert.equal(calls, 4);
-  assert.ok(second.notes.includes('Google Jobs skipped: already searched in the last 24 hours.'));
-  assert.equal(second.summaries.length, 0);
+  assert.equal(result.summaries[0].errors, 1);
+  assert.equal(result.summaries[0].fetched, 0);
+  assert.match(result.summaries[0].errorMessage ?? '', /status 404/);
+  assert.equal(balances(result.summaries[0]), 0);
+  assert.equal(result.summaries[1].added, 1);
+  assert.deepEqual(steps, [
+    'fetching:Vercel:1/2',
+    'fetching:Cloudflare:2/2',
+    'matching:Cloudflare:2/2',
+    'saving:Cloudflare:2/2',
+  ]);
+  db.close();
 });
