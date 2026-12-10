@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "tsx --test src/scraper/html.test.ts src/scraper/sources/leverScraper.test.ts src/scraper/sources/googleJobsScraper.test.ts src/services/searchMatch.test.ts src/services/searchService.test.ts src/services/queueService.test.ts src/services/queueLease.test.ts src/services/fitReply.test.ts src/services/aiService.test.ts src/services/fitService.test.ts src/services/resumeExtract.test.ts src/services/jobCounts.test.ts frontend/src/lib/descriptionBlocks.test.ts",
+    "test": "NODE_ENV=test tsx --test src/scraper/html.test.ts src/scraper/sources/leverScraper.test.ts src/services/searchMatch.test.ts src/services/searchService.test.ts src/services/queueService.test.ts src/services/queueLease.test.ts src/services/fitReply.test.ts src/services/aiService.test.ts src/services/fitService.test.ts src/services/resumeExtract.test.ts src/services/jobCounts.test.ts frontend/src/lib/descriptionBlocks.test.ts frontend/src/lib/searchPresentation.test.ts",
     "fit-report": "tsx src/fitReport.ts",
     "rescore": "tsx src/rescore.ts",
     "scrape": "tsx src/scraper.ts",

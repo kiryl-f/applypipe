@@ -16,20 +16,44 @@ export interface QueueTask {
   status: string;
 }
 
+export interface NearMiss {
+  title: string;
+  reason: 'location' | 'excluded';
+  detail: string;
+}
+
 export interface SearchSourceSummary {
   source: string;
   company: string;
   fetched: number;
   matched: number;
+  /** Null when the stored run predates drop reasons. */
+  droppedTitle: number | null;
+  droppedExcluded: number | null;
+  droppedLocation: number | null;
   added: number;
   alreadyHad: number;
+  dismissed: number | null;
+  overCap: number | null;
+  saveErrors: number | null;
   errors: number;
   errorMessage: string | null;
+  nearMisses: NearMiss[];
+}
+
+export interface SearchProgress {
+  step: 'fetching' | 'matching' | 'saving';
+  source: string;
+  index: number;
+  total: number;
+  summaries: SearchSourceSummary[];
+  locations: string[];
 }
 
 export interface StoredSearchResult {
   summaries: SearchSourceSummary[];
   notes: string[];
+  locations: string[];
   createdAt: string;
 }
 
@@ -41,6 +65,7 @@ export interface QueueSummary {
   recentErrors: Array<{ id: number; error_message: string; created_at: string }>;
   tasks: QueueTask[];
   lastSearch: StoredSearchResult | null;
+  searchProgress: SearchProgress | null;
 }
 
 export interface QueueService {
@@ -49,6 +74,7 @@ export interface QueueService {
   hasPendingTask(userId: number, type: string, jobId?: number): Promise<boolean>;
   leaseNextJob(workerId: string): Promise<QueueItem | null>;
   completeJob(queueId: number, result?: unknown): Promise<void>;
+  recordProgress(queueId: number, progress: SearchProgress): Promise<void>;
   failJob(queueId: number, errorMessage: string, maxAttempts?: number): Promise<{ final: boolean }>;
   dropPendingFitChecks(userId: number): Promise<void>;
   getQueueSummary(userId: number): Promise<QueueSummary>;
@@ -89,30 +115,84 @@ function readCount(value: unknown): number {
   return Number.isFinite(count) ? count : 0;
 }
 
+function optionalCount(row: Record<string, unknown>, key: string): number | null {
+  if (!Object.prototype.hasOwnProperty.call(row, key) || row[key] === null || row[key] === undefined) return null;
+  return readCount(row[key]);
+}
+
+function parseNearMisses(value: unknown): NearMiss[] {
+  if (!Array.isArray(value)) return [];
+  const misses: NearMiss[] = [];
+  for (const item of value) {
+    const row = (item ?? {}) as Record<string, unknown>;
+    const reason = row.reason === 'location' || row.reason === 'excluded' ? row.reason : null;
+    const title = typeof row.title === 'string' ? row.title.trim() : '';
+    const detail = typeof row.detail === 'string' ? row.detail.trim() : '';
+    if (!reason || !title || !detail) continue;
+    misses.push({ title, reason, detail });
+    if (misses.length === 3) break;
+  }
+  return misses;
+}
+
+export function parseSourceSummary(item: unknown): SearchSourceSummary {
+  const row = (item ?? {}) as Record<string, unknown>;
+  const errorRaw = typeof row.errorMessage === 'string' ? row.errorMessage : row.error_message;
+  const errorMessage = typeof errorRaw === 'string' && errorRaw.trim() ? errorRaw.trim() : null;
+  return {
+    source: typeof row.source === 'string' ? row.source : 'unknown',
+    company: typeof row.company === 'string' ? row.company : '',
+    fetched: readCount(row.fetched),
+    matched: readCount(row.matched),
+    droppedTitle: optionalCount(row, 'droppedTitle'),
+    droppedExcluded: optionalCount(row, 'droppedExcluded'),
+    droppedLocation: optionalCount(row, 'droppedLocation'),
+    added: 'added' in row ? readCount(row.added) : readCount(row.saved),
+    alreadyHad: readCount(row.alreadyHad),
+    dismissed: optionalCount(row, 'dismissed'),
+    overCap: optionalCount(row, 'overCap'),
+    saveErrors: optionalCount(row, 'saveErrors'),
+    errors: readCount(row.errors),
+    errorMessage,
+    nearMisses: parseNearMisses(row.nearMisses),
+  };
+}
+
+export function parseSearchProgress(raw: string | null): SearchProgress | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const step = parsed.step;
+    if (step !== 'fetching' && step !== 'matching' && step !== 'saving') return null;
+    const index = readCount(parsed.index);
+    const total = readCount(parsed.total);
+    if (index < 1 || total < 1) return null;
+    const source = typeof parsed.source === 'string' ? parsed.source.trim() : '';
+    if (!source) return null;
+    const summaries = Array.isArray(parsed.summaries) ? parsed.summaries.map(parseSourceSummary) : [];
+    const locations = Array.isArray(parsed.locations)
+      ? parsed.locations.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [];
+    return { step, source, index, total, summaries, locations };
+  } catch {
+    return null;
+  }
+}
+
 export function parseSearchResult(raw: string | null, createdAt: string): StoredSearchResult | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as { summaries?: unknown; notes?: unknown };
+    const parsed = JSON.parse(raw) as { summaries?: unknown; notes?: unknown; locations?: unknown; step?: unknown };
+    if (parsed.step === 'fetching' || parsed.step === 'matching' || parsed.step === 'saving') return null;
     if (!Array.isArray(parsed.summaries)) return null;
-    const summaries = parsed.summaries.map((item) => {
-      const row = (item ?? {}) as Record<string, unknown>;
-      const errorRaw = typeof row.errorMessage === 'string' ? row.errorMessage : row.error_message;
-      const errorMessage = typeof errorRaw === 'string' && errorRaw.trim() ? errorRaw.trim() : null;
-      return {
-        source: typeof row.source === 'string' ? row.source : 'unknown',
-        company: typeof row.company === 'string' ? row.company : '',
-        fetched: readCount(row.fetched),
-        matched: readCount(row.matched),
-        added: 'added' in row ? readCount(row.added) : readCount(row.saved),
-        alreadyHad: readCount(row.alreadyHad),
-        errors: readCount(row.errors),
-        errorMessage,
-      };
-    });
+    const summaries = parsed.summaries.map(parseSourceSummary);
     const notes = Array.isArray(parsed.notes)
       ? parsed.notes.filter((note): note is string => typeof note === 'string')
       : [];
-    return { summaries, notes, createdAt };
+    const locations = Array.isArray(parsed.locations)
+      ? parsed.locations.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [];
+    return { summaries, notes, locations, createdAt };
   } catch {
     return null;
   }
@@ -223,6 +303,14 @@ export function createQueueService(db: sqlite3.Database): QueueService {
       logger.debug('Queue item marked completed', { queueId });
     },
 
+    recordProgress: async (queueId: number, progress: SearchProgress): Promise<void> => {
+      await run(
+        db,
+        `UPDATE job_queue SET result_json = ? WHERE id = ? AND status = 'PROCESSING'`,
+        [JSON.stringify(progress), queueId]
+      );
+    },
+
     failJob: async (queueId: number, errorMessage: string, maxAttempts = 3): Promise<{ final: boolean }> => {
       const row = await get<{ attempts: number }>(db, `SELECT attempts FROM job_queue WHERE id = ?`, [queueId]);
       const attempts = row?.attempts ?? 0;
@@ -291,7 +379,21 @@ export function createQueueService(db: sqlite3.Database): QueueService {
         db,
         `SELECT result_json, created_at
          FROM job_queue
-         WHERE user_id = ? AND status = 'COMPLETED' AND result_json IS NOT NULL
+         WHERE user_id = ?
+           AND status = 'COMPLETED'
+           AND result_json IS NOT NULL
+           AND json_extract(job_data, '$.type') = 'search'
+         ORDER BY id DESC
+         LIMIT 1`,
+        [userId]
+      );
+      const progressRow = await get<{ result_json: string | null }>(
+        db,
+        `SELECT result_json
+         FROM job_queue
+         WHERE user_id = ?
+           AND status = 'PROCESSING'
+           AND json_extract(job_data, '$.type') = 'search'
          ORDER BY id DESC
          LIMIT 1`,
         [userId]
@@ -305,6 +407,7 @@ export function createQueueService(db: sqlite3.Database): QueueService {
         recentErrors,
         tasks,
         lastSearch: lastRow ? parseSearchResult(lastRow.result_json, lastRow.created_at) : null,
+        searchProgress: parseSearchProgress(progressRow?.result_json ?? null),
       };
     },
 

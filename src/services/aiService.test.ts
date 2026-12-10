@@ -18,7 +18,6 @@ function testConfig(): Config {
     },
     fitDailyCap: 200,
     adzuna: { appId: '', appKey: '', country: 'us' },
-    serper: { apiKey: '', intervalHours: 24 },
     gemini: { apiKey: '', model: '', dimensions: 768, baseUrl: '' },
     mcp: { port: 0, token: '', userId: null },
     corsOrigin: 'http://localhost',

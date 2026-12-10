@@ -1,4 +1,4 @@
-import { config } from './config';
+import { config, warnIfUnusedSerperKey } from './config';
 import { all } from './db/query';
 import { setupDatabase } from './db/database';
 import { createQueueService } from './services/queueService';
@@ -47,7 +47,9 @@ async function soleUserId(): Promise<number | null> {
 
 async function handleSearch(queueId: number, userId: number): Promise<void> {
   try {
-    const result = await searchService.runForUser(userId);
+    const result = await searchService.runForUser(userId, {
+      onProgress: (progress) => queueService.recordProgress(queueId, progress),
+    });
     await queueService.completeJob(queueId, result);
     logger.info(`[${WORKER_ID}] Search ${queueId} saved ${result.summaries.reduce((sum, item) => sum + item.added, 0)} roles`);
   } catch (err) {
@@ -212,4 +214,5 @@ process.on('SIGINT', () => {
   setTimeout(() => process.exit(0), 1000);
 });
 
+warnIfUnusedSerperKey();
 void pollQueue();

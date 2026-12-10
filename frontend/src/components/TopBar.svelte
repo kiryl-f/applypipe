@@ -1,6 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { fetchProfile, runSearch, type SearchCadence, type SearchRun, type StatusCounts } from '../lib/api';
+  import {
+    fetchProfile,
+    runSearch,
+    type SearchCadence,
+    type SearchProgress,
+    type SearchRun,
+    type StatusCounts,
+  } from '../lib/api';
   import { overlay } from '../lib/overlay';
   import { ROUTES, type JobsTab } from '../lib/routes';
   import { describeSearch, publicError } from '../lib/searchPresentation';
@@ -15,9 +22,11 @@
     signOutError: string | null;
     queueHint: string | null;
     lastSearch: SearchRun | null;
+    searchProgress: SearchProgress | null;
     searching: boolean;
     queued: boolean;
     queueError: string | null;
+    detailsRequest: number;
     onsearching: () => void;
     ontab: (tab: JobsTab) => void;
     onadd: () => void;
@@ -32,9 +41,11 @@
     signOutError,
     queueHint,
     lastSearch,
+    searchProgress,
     searching,
     queued,
     queueError,
+    detailsRequest,
     onsearching,
     ontab,
     onadd,
@@ -50,7 +61,6 @@
 
   let ready = $state<boolean | null>(null);
   let searchCadence = $state<SearchCadence>('off');
-  let companyCount = $state(0);
   let starting = $state(false);
   let runError = $state<string | null>(null);
   let detailsOpen = $state(false);
@@ -65,7 +75,7 @@
       searching,
       queued: queued || starting,
       ready,
-      companyCount,
+      progress: searchProgress,
     })
   );
   const showDaily = $derived(searchCadence === 'daily' && !searching && !queued && !starting);
@@ -87,11 +97,9 @@
       const profile = await fetchProfile();
       const boards = profile.boards.filter((board) => board.companyName.trim() && board.boardToken.trim());
       ready = profile.titleTerms.length > 0 && boards.length > 0;
-      companyCount = boards.length;
       searchCadence = profile.searchCadence;
     } catch {
       ready = false;
-      companyCount = 0;
     }
   }
 
@@ -110,6 +118,10 @@
 
   $effect(() => {
     if (searching || queued) starting = false;
+  });
+
+  $effect(() => {
+    if (detailsRequest > 0) detailsOpen = true;
   });
 
   function closeDetails(): void {
@@ -185,11 +197,11 @@
       aria-label="Search details"
       use:overlay={{ onclose: closeDetails, ignore: popoverIgnore }}
     >
-      <SearchRunDetails run={lastSearch} {searching} />
+      <SearchRunDetails run={lastSearch} {searching} progress={searchProgress} />
       {#if showDaily}
         <p class="pop__daily">Searches run once a day.</p>
       {/if}
-      {#if !lastSearch && !showDaily}
+      {#if !searching && !lastSearch && !showDaily}
         <p class="pop__daily">No search yet.</p>
       {/if}
     </div>
@@ -323,7 +335,7 @@
     top: calc(100% + 4px);
     right: 16px;
     z-index: 30;
-    width: min(360px, calc(100vw - 32px));
+    width: min(440px, calc(100vw - 32px));
     max-height: min(420px, calc(100dvh - 80px));
     overflow: auto;
     overflow-wrap: anywhere;

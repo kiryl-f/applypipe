@@ -71,6 +71,7 @@ test('an exclude term drops the role by title', () => {
   });
   assert.equal(result.include, false);
   assert.equal(result.score, 0);
+  assert.deepEqual(result.reject, { rule: 'excluded', detail: 'intern' });
 });
 
 test('location is read from the location field only', () => {
@@ -161,4 +162,28 @@ test('a role with no title match is not included', () => {
   assert.equal(result.include, false);
   assert.equal(result.score, 0);
   assert.deepEqual(result.reasons, { titleTerm: null, skills: [], location: null });
+  assert.deepEqual(result.reject, { rule: 'title' });
+});
+
+test('remote also matches distributed, anywhere, work from home, wfh, and remote-first', () => {
+  const criteria: MatchCriteria = {
+    titleTerms: ['marketing'],
+    skills: [],
+    excludeTerms: [],
+    locations: ['remote'],
+  };
+  const include = (location: string): boolean =>
+    matchJob(job({ title: 'Marketing Manager', location }), criteria).include;
+
+  assert.equal(include('Distributed'), true);
+  assert.equal(include('Distributed; Hybrid'), true);
+  assert.equal(include('Anywhere'), true);
+  assert.equal(include('Work from home'), true);
+  assert.equal(include('WFH'), true);
+  assert.equal(include('Remote-first'), true);
+  assert.equal(include('Hybrid'), false);
+  assert.equal(include('Hybrid - San Francisco'), false);
+
+  const hybrid = matchJob(job({ title: 'Marketing Manager', location: 'Hybrid - San Francisco' }), criteria);
+  assert.deepEqual(hybrid.reject, { rule: 'location', detail: 'Hybrid - San Francisco' });
 });

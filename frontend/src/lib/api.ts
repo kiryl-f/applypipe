@@ -120,22 +120,46 @@ export interface ProfileSuggestions {
   skills: string[];
 }
 
+export interface NearMiss {
+  title: string;
+  reason: 'location' | 'excluded';
+  detail: string;
+}
+
 export interface SourceSummary {
   source: string;
   company: string;
   fetched: number;
   /** Null when the stored run predates title matching. */
   matched: number | null;
+  /** Null when the stored run predates drop reasons. */
+  droppedTitle: number | null;
+  droppedExcluded: number | null;
+  droppedLocation: number | null;
   added: number;
   alreadyHad: number;
+  dismissed: number | null;
+  overCap: number | null;
+  saveErrors: number | null;
   errors: number;
   errorMessage: string | null;
+  nearMisses: NearMiss[];
 }
 
 export interface SearchRun {
   summaries: SourceSummary[];
   notes: string[];
+  locations: string[];
   createdAt: string;
+}
+
+export interface SearchProgress {
+  step: 'fetching' | 'matching' | 'saving';
+  source: string;
+  index: number;
+  total: number;
+  summaries: SourceSummary[];
+  locations: string[];
 }
 
 export interface QueueTask {
@@ -159,6 +183,7 @@ export interface QueueSummary {
   recentErrors: QueueError[];
   tasks: QueueTask[];
   lastSearch: SearchRun | null;
+  searchProgress: SearchProgress | null;
 }
 
 type UnauthorizedHandler = () => void;
@@ -437,29 +462,72 @@ function normalizeTasks(raw: unknown): QueueTask[] {
   });
 }
 
+function optionalCount(row: Record<string, unknown>, key: string): number | null {
+  if (!(key in row) || row[key] === null || row[key] === undefined) return null;
+  return readCount(row[key]);
+}
+
+function normalizeNearMisses(value: unknown): NearMiss[] {
+  if (!Array.isArray(value)) return [];
+  const misses: NearMiss[] = [];
+  for (const item of value) {
+    const row = (item ?? {}) as Record<string, unknown>;
+    const reason = row.reason === 'location' || row.reason === 'excluded' ? row.reason : null;
+    const title = readString(row.title)?.trim() ?? '';
+    const detail = readString(row.detail)?.trim() ?? '';
+    if (!reason || !title || !detail) continue;
+    misses.push({ title, reason, detail });
+  }
+  return misses;
+}
+
+function normalizeSourceSummary(item: unknown): SourceSummary {
+  const row = (item ?? {}) as Record<string, unknown>;
+  const company = readString(row.company)?.trim() ?? '';
+  const errorMessage = readString(row.errorMessage) ?? readString(row.error_message);
+  return {
+    source: typeof row.source === 'string' ? row.source : 'unknown',
+    company,
+    fetched: readCount(row.fetched),
+    matched: 'matched' in row ? readCount(row.matched) : null,
+    droppedTitle: optionalCount(row, 'droppedTitle'),
+    droppedExcluded: optionalCount(row, 'droppedExcluded'),
+    droppedLocation: optionalCount(row, 'droppedLocation'),
+    added: 'added' in row ? readCount(row.added) : readCount(row.saved),
+    alreadyHad: 'alreadyHad' in row ? readCount(row.alreadyHad) : 0,
+    dismissed: optionalCount(row, 'dismissed'),
+    overCap: optionalCount(row, 'overCap'),
+    saveErrors: optionalCount(row, 'saveErrors'),
+    errors: readCount(row.errors),
+    errorMessage: errorMessage?.trim() || null,
+    nearMisses: normalizeNearMisses(row.nearMisses),
+  };
+}
+
+function normalizeSearchProgress(raw: unknown): SearchProgress | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const step = record.step;
+  if (step !== 'fetching' && step !== 'matching' && step !== 'saving') return null;
+  const index = readCount(record.index);
+  const total = readCount(record.total);
+  const source = readString(record.source)?.trim() ?? '';
+  if (!source || index < 1 || total < 1) return null;
+  const summaries = Array.isArray(record.summaries) ? record.summaries.map(normalizeSourceSummary) : [];
+  return { step, source, index, total, summaries, locations: readStringList(record.locations) };
+}
+
 function normalizeSearchRun(raw: unknown): SearchRun | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
+  if (record.step === 'fetching' || record.step === 'matching' || record.step === 'saving') return null;
   const summaries = Array.isArray(record.summaries) ? record.summaries : [];
   return {
-    summaries: summaries.map((item) => {
-      const row = (item ?? {}) as Record<string, unknown>;
-      const company = readString(row.company)?.trim() ?? '';
-      const errorMessage = readString(row.errorMessage) ?? readString(row.error_message);
-      return {
-        source: typeof row.source === 'string' ? row.source : 'unknown',
-        company,
-        fetched: readCount(row.fetched),
-        matched: 'matched' in row ? readCount(row.matched) : null,
-        added: 'added' in row ? readCount(row.added) : readCount(row.saved),
-        alreadyHad: 'alreadyHad' in row ? readCount(row.alreadyHad) : 0,
-        errors: readCount(row.errors),
-        errorMessage: errorMessage?.trim() || null,
-      };
-    }),
+    summaries: summaries.map(normalizeSourceSummary),
     notes: Array.isArray(record.notes)
       ? record.notes.filter((note): note is string => typeof note === 'string')
       : [],
+    locations: readStringList(record.locations),
     createdAt: readString(record.createdAt) ?? '',
   };
 }
@@ -493,6 +561,7 @@ function normalizeQueueSummary(raw: unknown): QueueSummary {
     }),
     tasks: normalizeTasks(record.tasks),
     lastSearch: normalizeSearchRun(record.lastSearch),
+    searchProgress: normalizeSearchProgress(record.searchProgress),
   };
 }
 

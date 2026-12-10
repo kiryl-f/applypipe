@@ -14,11 +14,20 @@ export interface MatchCriteria {
   locations: string[];
 }
 
+export type MatchReject =
+  | { rule: 'title' }
+  | { rule: 'excluded'; detail: string }
+  | { rule: 'location'; detail: string };
+
 export interface MatchResult {
   include: boolean;
   score: number;
   reasons: MatchReasons;
+  reject: MatchReject | null;
 }
+
+/** Location words that count as remote. Hybrid is not one of them. */
+const REMOTE_SYNONYMS = ['distributed', 'anywhere', 'work from home', 'wfh', 'remote-first'];
 
 const TITLE_POINTS = 60;
 const SKILL_POINTS = 30;
@@ -111,29 +120,42 @@ function recencyPoints(postedAt: string | undefined, now: number): number {
   return RECENCY_POINTS;
 }
 
-function excluded(titleTerm: string | null): MatchResult {
+function rejected(titleTerm: string | null, reject: MatchReject): MatchResult {
   return {
     include: false,
     score: 0,
     reasons: { titleTerm, skills: [], location: null },
+    reject,
   };
+}
+
+function isRemoteTerm(term: string): boolean {
+  return termWords(term).join(' ') === 'remote';
+}
+
+function locationMatches(term: string, field: string): boolean {
+  const prepared = prepare(field);
+  if (matchesPrefix(term, prepared)) return true;
+  if (!isRemoteTerm(term)) return false;
+  return REMOTE_SYNONYMS.some((synonym) => matchesPrefix(synonym, prepared));
 }
 
 export function matchJob(job: ScrapedJob, criteria: MatchCriteria, now = Date.now()): MatchResult {
   const titleTerms = cleanTerms(criteria.titleTerms);
   const titleTerm = firstPrefix(titleTerms, job.title ?? '');
-  if (!titleTerm) return excluded(null);
+  if (!titleTerm) return rejected(null, { rule: 'title' });
 
   const excludeTerms = cleanTerms(criteria.excludeTerms);
-  if (firstPrefix(excludeTerms, job.title ?? '')) return excluded(titleTerm);
+  const excludeTerm = firstPrefix(excludeTerms, job.title ?? '');
+  if (excludeTerm) return rejected(titleTerm, { rule: 'excluded', detail: excludeTerm });
 
   const locations = cleanTerms(criteria.locations);
   let location: string | null = null;
   if (locations.length > 0) {
     const field = cleanLocation(job.location);
     if (field) {
-      location = firstPrefix(locations, field);
-      if (!location) return excluded(titleTerm);
+      location = locations.find((term) => locationMatches(term, field)) ?? null;
+      if (!location) return rejected(titleTerm, { rule: 'location', detail: field });
     }
   }
 
@@ -147,5 +169,6 @@ export function matchJob(job: ScrapedJob, criteria: MatchCriteria, now = Date.no
     include: true,
     score,
     reasons: { titleTerm, skills: found, location },
+    reject: null,
   };
 }

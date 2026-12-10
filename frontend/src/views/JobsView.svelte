@@ -22,7 +22,7 @@
   import { formatQueueActivity } from '../lib/queueActivity';
   import { jobDetailPath, jobsTabPath, type JobsTab } from '../lib/routes';
   import { navigate } from '../lib/router';
-  import { isFromLatestSearch, sourceLabel } from '../lib/searchPresentation';
+  import { explainRun, isFromLatestSearch, sourceLabel } from '../lib/searchPresentation';
 
   interface Props {
     selectedJobId: number | null;
@@ -79,6 +79,8 @@
   let detailDirty = $state(false);
 
   let queueSummary = $state<QueueSummary | null>(null);
+  let searchDetailsRequest = $state(0);
+  let dismissedQuietRun = $state<string | null>(null);
   const searchRunning = $derived(
     (queueSummary?.tasks ?? []).some((task) => task.type === 'search' && task.status === 'PROCESSING')
   );
@@ -99,6 +101,14 @@
   let chipsFade = $state(false);
 
   const queueHint = $derived(formatQueueActivity(queueSummary, jobs));
+  const quietExplanation = $derived(explainRun(queueSummary?.lastSearch ?? null));
+  const showQuietBanner = $derived.by(() => {
+    const run = queueSummary?.lastSearch;
+    if (!run || tab !== 'inbox' || searchRunning || searchQueued) return false;
+    if (run.createdAt && run.createdAt === dismissedQuietRun) return false;
+    const added = run.summaries.reduce((sum, row) => sum + row.added, 0);
+    return added === 0 && (run.summaries.length > 0 || run.notes.length > 0);
+  });
   const popoverCount = $derived(
     (postedWithin !== 'any' ? 1 : 0) +
       (location !== 'ALL' ? 1 : 0) +
@@ -601,8 +611,10 @@
     {signOutError}
     {queueHint}
     lastSearch={queueSummary?.lastSearch ?? null}
+    searchProgress={queueSummary?.searchProgress ?? null}
     searching={searchRunning}
     queued={searchQueued}
+    detailsRequest={searchDetailsRequest}
     {queueError}
     onsearching={handleSearchStarted}
     ontab={chooseTab}
@@ -714,6 +726,20 @@
         <p class="rail__error" role="alert">{statusError}</p>
       {/if}
 
+      {#if showQuietBanner}
+        <p class="quiet-banner" class:quiet-banner--error={quietExplanation.headlineError}>
+          <span class="quiet-banner__text">{quietExplanation.headline}</span>
+          <button type="button" onclick={() => (searchDetailsRequest += 1)}>Details</button>
+          <button
+            class="quiet-banner__dismiss"
+            type="button"
+            aria-label="Dismiss"
+            onclick={() => (dismissedQuietRun = queueSummary?.lastSearch?.createdAt ?? '')}
+          >
+            ×
+          </button>
+        </p>
+      {/if}
       <div class="rail__list">
         {#if loading}
           <div class="rail__hint"><LoadingBlock variant="inline" label="Loading roles…" /></div>
@@ -943,6 +969,42 @@
     color: var(--ink-3);
     font-size: 12px;
     line-height: 1.2;
+  }
+
+  .quiet-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0;
+    padding: 8px 12px;
+    color: var(--ink-3);
+    font-size: 13px;
+    line-height: 1.4;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .quiet-banner--error {
+    color: var(--danger);
+  }
+
+  .quiet-banner__text {
+    flex: 1 1 180px;
+  }
+
+  .quiet-banner button {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--accent);
+    font-weight: 600;
+    font-size: 13px;
+  }
+
+  .quiet-banner__dismiss {
+    margin-left: auto;
+    color: var(--ink-3);
+    font-weight: 500;
   }
 
   .rail__list {
