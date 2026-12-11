@@ -78,7 +78,15 @@
       progress: searchProgress,
     })
   );
-  const showDaily = $derived(searchCadence === 'daily' && !searching && !queued && !starting);
+  const scheduleNote = $derived(
+    searching || queued || starting
+      ? null
+      : searchCadence === '30m'
+        ? 'Searches run every 30 minutes.'
+        : searchCadence === 'daily'
+          ? 'Searches run once a day.'
+          : null
+  );
   const phoneStatus = $derived.by(() => {
     const main = shownError ? shownError : status.linkLabel ? `${status.message} ${status.linkLabel}` : status.message;
     if (queueHint && queueHint !== main) return `${main} · ${queueHint}`;
@@ -200,10 +208,10 @@
       use:overlay={{ onclose: closeDetails, ignore: popoverIgnore }}
     >
       <SearchRunDetails run={lastSearch} {searching} progress={searchProgress} />
-      {#if showDaily}
-        <p class="pop__daily">Searches run once a day.</p>
+      {#if scheduleNote}
+        <p class="pop__daily">{scheduleNote}</p>
       {/if}
-      {#if !searching && !lastSearch && !showDaily}
+      {#if !searching && !lastSearch && !scheduleNote}
         <p class="pop__daily">No search yet.</p>
       {/if}
     </div>

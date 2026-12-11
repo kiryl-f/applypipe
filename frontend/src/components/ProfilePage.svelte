@@ -344,6 +344,7 @@
           <span class="field__label">Automatic search</span>
           <select class="field__input" bind:value={searchCadence} disabled={saving}>
             <option value="off">Off</option>
+            <option value="30m">Every 30 minutes</option>
             <option value="daily">Daily</option>
           </select>
         </label>

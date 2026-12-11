@@ -20,7 +20,13 @@ export class ProfileValidationError extends Error {
   }
 }
 
-export type SearchCadence = 'off' | 'daily';
+export const SEARCH_CADENCES = ['off', '30m', 'daily'] as const;
+export type SearchCadence = (typeof SEARCH_CADENCES)[number];
+
+export interface ScheduledSearch {
+  userId: number;
+  cadence: Exclude<SearchCadence, 'off'>;
+}
 
 export interface BoardRecord {
   id: number;
@@ -72,13 +78,17 @@ interface ProfileRow {
   remote_from: string | null;
 }
 
+function isCadence(value: unknown): value is SearchCadence {
+  return SEARCH_CADENCES.includes(value as SearchCadence);
+}
+
 function readCadence(value: string | null | undefined): SearchCadence {
-  return value === 'daily' ? 'daily' : 'off';
+  return isCadence(value) ? value : 'off';
 }
 
 function parseCadence(value: unknown): SearchCadence {
-  if (value === 'off' || value === 'daily') return value;
-  throw new ProfileValidationError('Search cadence must be off or daily');
+  if (isCadence(value)) return value;
+  throw new ProfileValidationError('Search cadence must be off, 30m, or daily');
 }
 
 function flag(value: number | null | undefined): boolean {
@@ -261,7 +271,7 @@ export interface ProfileService {
   getProfile(userId: number): Promise<ProfileRecord>;
   saveProfile(userId: number, input: ProfileInput): Promise<ProfileRecord>;
   saveSuggestions(userId: number, suggestions: ProfileSuggestions): Promise<void>;
-  listDailyUserIds(): Promise<number[]>;
+  listScheduledSearches(): Promise<ScheduledSearch[]>;
   listUsersWithResume(): Promise<number[]>;
   getGoogleJobsAt(userId: number): Promise<string | null>;
   markGoogleJobsAttempt(userId: number, at: string): Promise<void>;
@@ -423,12 +433,15 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
       );
     },
 
-    listDailyUserIds: async (): Promise<number[]> => {
-      const rows = await all<{ user_id: number }>(
+    listScheduledSearches: async (): Promise<ScheduledSearch[]> => {
+      const rows = await all<{ user_id: number; search_cadence: string }>(
         db,
-        `SELECT user_id FROM profiles WHERE search_cadence = 'daily' ORDER BY user_id`
+        `SELECT user_id, search_cadence FROM profiles WHERE search_cadence != 'off' ORDER BY user_id`
       );
-      return rows.map((row) => row.user_id);
+      return rows.flatMap((row) => {
+        const cadence = readCadence(row.search_cadence);
+        return cadence === 'off' ? [] : [{ userId: row.user_id, cadence }];
+      });
     },
 
     listUsersWithResume: async (): Promise<number[]> => {

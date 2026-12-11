@@ -160,3 +160,18 @@ test('each search gets a turn at the description budget', async () => {
   const described = calls.filter((call) => call.url.includes('jobPosting')).map((call) => call.url.split('/').pop());
   assert.deepEqual(described, ['4474373332', '9474373332']);
 });
+
+test('descriptions from earlier runs are reused instead of fetched again', async () => {
+  const known = new Map([['4474373332', 'This role is remote and can be executed globally.']]);
+  const first = scraperWith({ knownDescriptions: known }, realPages);
+  const jobs = await first.scraper.scrape();
+
+  const fetched = first.calls.filter((call) => call.url.includes('jobPosting')).map((call) => call.url.split('/').pop());
+  assert.deepEqual(fetched, ['4492045778', '4498552937']);
+  assert.equal(jobs[0]?.location, 'Remote · Dublin, County Dublin, Ireland');
+  assert.deepEqual([...known.keys()].sort(), ['4474373332', '4492045778', '4498552937']);
+
+  const second = scraperWith({ knownDescriptions: known }, realPages);
+  await second.scraper.scrape();
+  assert.equal(second.calls.filter((call) => call.url.includes('jobPosting')).length, 0);
+});

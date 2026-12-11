@@ -121,7 +121,7 @@ export interface JobEnqueueInput {
   location?: string;
 }
 
-export type SearchCadence = 'off' | 'daily';
+export type SearchCadence = 'off' | '30m' | 'daily';
 
 export type BoardSource = 'greenhouse' | 'lever' | 'ashby';
 
@@ -719,7 +719,7 @@ function normalizeProfile(
       };
     }),
     remoteBoards: normalizeRemoteBoards(record.remoteBoards),
-    searchCadence: record.searchCadence === 'daily' ? 'daily' : 'off',
+    searchCadence: record.searchCadence === 'daily' || record.searchCadence === '30m' ? record.searchCadence : 'off',
     configured: record.configured === true,
     aiAvailable: record.aiAvailable === true,
     fitAccountError: record.fitAccountError === true,

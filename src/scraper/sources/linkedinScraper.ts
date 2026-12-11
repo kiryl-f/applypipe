@@ -10,6 +10,7 @@ const MAX_TITLES = 4;
 const MAX_LOCATIONS = 2;
 const MAX_REMOTE_REGIONS = 3;
 const FAILURES_BEFORE_STOP = 2;
+const KNOWN_DESCRIPTIONS_CAP = 2000;
 
 export interface LinkedinScraperOptions {
   titleTerms: string[];
@@ -18,6 +19,8 @@ export interface LinkedinScraperOptions {
   remoteFrom?: string[];
   /** Descriptions cost a request each, so only roles this accepts get one. */
   wantsDescription?: (job: ScrapedJob) => boolean;
+  /** Descriptions from earlier runs by LinkedIn job id; filled in as this run fetches more. */
+  knownDescriptions?: Map<string, string>;
   detailLimit?: number;
   delayMs?: number;
   retryDelayMs?: number;
@@ -73,6 +76,13 @@ function takeTurns(jobs: ScrapedJob[], searchOf: Map<ScrapedJob, number>, first:
   return ordered;
 }
 
+function rememberIn(cache: Map<string, string>, id: string, description: string): void {
+  if (!id || !description) return;
+  cache.delete(id);
+  cache.set(id, description);
+  if (cache.size > KNOWN_DESCRIPTIONS_CAP) cache.delete(cache.keys().next().value as string);
+}
+
 function plural(count: number, noun: string): string {
   return count === 1 ? `1 ${noun}` : `${count} ${noun}s`;
 }
@@ -83,6 +93,7 @@ export function createLinkedinScraper(config: LinkedinScraperOptions): JobScrape
     locations,
     remoteFrom = [],
     wantsDescription = () => true,
+    knownDescriptions = new Map<string, string>(),
     detailLimit = 25,
     delayMs = 5000,
     retryDelayMs = 10_000,
@@ -97,6 +108,7 @@ export function createLinkedinScraper(config: LinkedinScraperOptions): JobScrape
 
     async scrape(options: ScrapeOptions = {}): Promise<ScrapedJob[]> {
       const { signal } = options;
+      const remember = (id: string, description: string) => rememberIn(knownDescriptions, id, description);
       const fetchHtml = createLinkedinFetch({ client, delayMs, retryDelayMs, maxAttempts, timeoutMs, signal });
       let failuresInRow = 0;
       let stopped = false;
@@ -142,7 +154,12 @@ export function createLinkedinScraper(config: LinkedinScraperOptions): JobScrape
 
       // Remote-search roles whose title doesn't settle it can only be confirmed by their description, so they go first.
       const unsettled = (job: ScrapedJob) => fromRemoteSearch.has(job) && remoteVerdict(job.title) === null;
-      const wanted = takeTurns(results.filter(wantsDescription), searchOf, unsettled);
+      for (const job of results) job.description = knownDescriptions.get(job.externalId ?? '') ?? '';
+      const wanted = takeTurns(
+        results.filter((job) => !job.description && wantsDescription(job)),
+        searchOf,
+        unsettled
+      );
       let described = 0;
       for (const job of wanted) {
         if (stopped || described >= detailLimit) break;
@@ -150,6 +167,7 @@ export function createLinkedinScraper(config: LinkedinScraperOptions): JobScrape
         if (record(detail)) {
           job.description = parseLinkedinJobDetailHtml(detail.html);
           described += 1;
+          remember(job.externalId ?? '', job.description);
         }
       }
 

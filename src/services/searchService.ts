@@ -146,6 +146,8 @@ export interface SearchDependencies {
 export function createSearchService(db: sqlite3.Database, appConfig: Config, deps: SearchDependencies = {}) {
   const jobs = createJobService(db);
   const profiles = createProfileService(db);
+  // Lives as long as the worker, so frequent searches don't fetch the same LinkedIn description twice.
+  const linkedinDescriptions = new Map<string, string>();
 
   async function collect(
     scraper: JobScraper,
@@ -300,6 +302,30 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config, dep
       locations: profile.locations,
       remoteFrom: profile.remoteFrom,
     };
+    const [urls, dismissed, roles] = await Promise.all([
+      jobs.listUrls(),
+      jobs.listDismissedUrls(userId),
+      jobs.listRoleRefs(userId),
+    ]);
+    const jobUrls = new Set<string>();
+    for (const url of urls) {
+      const trimmed = url.trim();
+      if (trimmed) jobUrls.add(trimmed);
+    }
+    const dismissedUrls = new Set<string>();
+    for (const url of dismissed) {
+      const trimmed = url.trim();
+      if (trimmed) dismissedUrls.add(trimmed);
+    }
+    const jobRoleKeys = new Set<string>();
+    const dismissedRoleKeys = new Set<string>();
+    for (const role of roles) {
+      const key = roleKey(role.company, role.title);
+      if (!key) continue;
+      if (role.dismissed) dismissedRoleKeys.add(key);
+      else jobRoleKeys.add(key);
+    }
+
     const scrapers: JobScraper[] = [];
 
     if (deps.scrapers) {
@@ -352,7 +378,9 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config, dep
           titleTerms: profile.titleTerms,
           locations: profile.locations,
           remoteFrom: profile.remoteFrom,
-          wantsDescription: (job) => titleMatches(job.title, profile.titleTerms),
+          knownDescriptions: linkedinDescriptions,
+          wantsDescription: (job) =>
+            titleMatches(job.title, profile.titleTerms) && !jobUrls.has(job.url) && !dismissedUrls.has(job.url),
         })
       );
       const linkedinNote = aggregateSearchCapNote('LinkedIn', profile.titleTerms.length, profile.locations.length);
@@ -361,30 +389,6 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config, dep
 
     if (scrapers.length === 0) {
       notes.unshift('No sources were searched. Add a company board or turn on a remote job board.');
-    }
-
-    const [urls, dismissed, roles] = await Promise.all([
-      jobs.listUrls(),
-      jobs.listDismissedUrls(userId),
-      jobs.listRoleRefs(userId),
-    ]);
-    const jobUrls = new Set<string>();
-    for (const url of urls) {
-      const trimmed = url.trim();
-      if (trimmed) jobUrls.add(trimmed);
-    }
-    const dismissedUrls = new Set<string>();
-    for (const url of dismissed) {
-      const trimmed = url.trim();
-      if (trimmed) dismissedUrls.add(trimmed);
-    }
-    const jobRoleKeys = new Set<string>();
-    const dismissedRoleKeys = new Set<string>();
-    for (const role of roles) {
-      const key = roleKey(role.company, role.title);
-      if (!key) continue;
-      if (role.dismissed) dismissedRoleKeys.add(key);
-      else jobRoleKeys.add(key);
     }
 
     const summaries: SearchSourceSummary[] = [];
