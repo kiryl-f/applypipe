@@ -18,6 +18,9 @@ export interface Config {
     appKey: string;
     country: string;
   };
+  linkedin: {
+    enabled: boolean;
+  };
   gemini: {
     apiKey: string;
     model: string;
@@ -89,6 +92,9 @@ export const config: Config = {
     appId: process.env.ADZUNA_APP_ID || '',
     appKey: process.env.ADZUNA_APP_KEY || '',
     country: process.env.ADZUNA_COUNTRY || 'us',
+  },
+  linkedin: {
+    enabled: (process.env.LINKEDIN_SEARCH || '').trim().toLowerCase() === 'on',
   },
   gemini: {
     apiKey: process.env.GEMINI_API_KEY || '',

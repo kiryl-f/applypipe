@@ -1,6 +1,7 @@
 import axios, { AxiosInstance } from 'axios';
 import { cleanLocation, stripHtml } from '../html.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
+import { jobSourceHeaders } from '../userAgent.js';
 
 interface AshbyJob {
   id?: string;
@@ -46,10 +47,7 @@ export function createAshbyScraper(config: AshbyScraperOptions): JobScraper {
       const res = await client.get<AshbyBoardResponse>(endpoint, {
         timeout: timeoutMs,
         signal: options.signal,
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'ApplyPipe/1.0',
-        },
+        headers: jobSourceHeaders(),
         validateStatus: () => true,
       });
 

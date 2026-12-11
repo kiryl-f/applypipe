@@ -19,6 +19,7 @@ test('parseSearchResult reads older saved counts as added', () => {
     droppedTitle: null,
     droppedExcluded: null,
     droppedLocation: null,
+    droppedRegion: null,
     added: 4,
     alreadyHad: 0,
     dismissed: null,

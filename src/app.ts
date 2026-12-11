@@ -11,6 +11,7 @@ import { createCvMatchService } from './services/cvMatchService';
 import { createJobRoutes } from './routes/jobRoutes';
 import { createQueueService } from './services/queueService';
 import { createFitService } from './services/fitService';
+import { createBoardLookupService } from './services/boardLookupService';
 import { createProfileService } from './services/profileService';
 import { createProfileRoutes } from './routes/profileRoutes';
 import { createSearchRoutes } from './routes/searchRoutes';
@@ -80,6 +81,7 @@ const cvMatchService = createCvMatchService(db, {
   enabled: config.embed.sweep && config.embed.provider !== 'off',
 });
 const profileService = createProfileService(db);
+const boardLookup = createBoardLookupService();
 const fitService = createFitService(db);
 
 const authService = createAuthService(db, { sessionTtlMs });
@@ -92,7 +94,11 @@ app.use(
   requireAuth,
   createJobRoutes(queueService, jobService, profileService, cvMatchService, { aiAvailable })
 );
-app.use('/api/profile', requireAuth, createProfileRoutes(profileService, queueService, fitService, { aiAvailable }));
+app.use(
+  '/api/profile',
+  requireAuth,
+  createProfileRoutes(profileService, queueService, fitService, boardLookup, { aiAvailable })
+);
 app.use('/api/search', requireAuth, createSearchRoutes(queueService));
 
 // Serve the built Svelte frontend (if present) so the Express server can host

@@ -1,0 +1,96 @@
+{
+  "totalCount": 4,
+  "limit": 20,
+  "jobs": [
+    {
+      "title": "Desenvolvedor(a) Full Stack Java / Liferay S\u00eanior",
+      "companyName": "GRUPO CRIATTO",
+      "applicationLink": "https://himalayas.app/companies/grupo-criatto/jobs/desenvolvedor-a-full-stack-java-liferay-senior?utm_source=api",
+      "guid": "https://himalayas.app/companies/grupo-criatto/jobs/desenvolvedor-a-full-stack-java-liferay-senior",
+      "locationRestrictions": [
+        "Brazil"
+      ],
+      "pubDate": 1796907857,
+      "description": "<p>O Grupo Criatto \u00e9 uma consultoria de Recrutamento e Sele\u00e7\u00e3o especializada em tecnologia , atuando com grandes clientes no Brasil e nos Estados Unidos. Esta oportunidade \u00e9 para atua</p><ul><li>TypeScript &amp; remote work</li></ul>",
+      "parentCategories": [
+        "Developer"
+      ]
+    },
+    {
+      "title": "Senior Full Stack Web Developer",
+      "companyName": "phData",
+      "applicationLink": "https://himalayas.app/companies/phdata/jobs/senior-full-stack-web-developer?utm_source=api",
+      "guid": "https://himalayas.app/companies/phdata/jobs/senior-full-stack-web-developer",
+      "locationRestrictions": [
+        "Anguilla",
+        "Antigua and Barbuda",
+        "Argentina",
+        "Aruba",
+        "Bahamas",
+        "Barbados",
+        "Belize",
+        "Bermuda",
+        "Bolivia",
+        "Bonaire, Sint Eustatius and Saba",
+        "Brazil",
+        "Cayman Islands",
+        "Chile",
+        "Colombia",
+        "Costa Rica",
+        "Cuba",
+        "Dominica",
+        "Dominican Republic",
+        "Ecuador",
+        "El Salvador",
+        "Falkland Islands (Malvinas)",
+        "Grenada",
+        "Guatemala",
+        "Guyana",
+        "Haiti",
+        "Honduras",
+        "Jamaica",
+        "Mexico",
+        "Montserrat",
+        "Nicaragua",
+        "Panama",
+        "Paraguay",
+        "Peru",
+        "Puerto Rico",
+        "Saint Kitts and Nevis",
+        "Saint Lucia",
+        "Saint Vincent and the Grenadines",
+        "South Georgia and the South Sandwich Islands",
+        "Suriname",
+        "Trinidad and Tobago",
+        "Turks and Caicos Islands",
+        "Uruguay",
+        "Venezuela",
+        "Virgin Islands, British",
+        "Virgin Islands, U.S."
+      ],
+      "pubDate": 1796887958,
+      "description": "<p>Join phData , a remote-first data and AI consultancy company with employees across the United States, Latin America, and India. We partner with industry leaders, including Snowflak</p><ul><li>TypeScript &amp; remote work</li></ul>",
+      "parentCategories": [
+        "Developer"
+      ]
+    },
+    {
+      "title": "Spectrum Auction Strategist (Auction Expert)",
+      "companyName": "micro1",
+      "applicationLink": "https://himalayas.app/companies/micro1/jobs/spectrum-auction-strategist-auction-expert?utm_source=api",
+      "guid": "https://himalayas.app/companies/micro1/jobs/spectrum-auction-strategist-auction-expert",
+      "locationRestrictions": [],
+      "pubDate": 1796883637,
+      "description": "<p>Role Title: Spectrum Auction Strategist (Auction Expert) Role Type: Contractor Location: Remote (United States or Canada) micro1 is engaging Spectrum Auction Strategists (Auction E</p><ul><li>TypeScript &amp; remote work</li></ul>",
+      "parentCategories": [
+        "Hardware Engineer"
+      ]
+    },
+    {
+      "companyName": "Missing",
+      "description": "<p>No link</p>",
+      "locationRestrictions": [],
+      "guid": "missing"
+    }
+  ]
+}

@@ -125,6 +125,24 @@ export type SearchCadence = 'off' | 'daily';
 
 export type BoardSource = 'greenhouse' | 'lever' | 'ashby';
 
+export interface RemoteBoards {
+  remotive: boolean;
+  remoteok: boolean;
+  himalayas: boolean;
+}
+
+export interface BoardLookupHit {
+  source: BoardSource;
+  token: string;
+  openRoles: number;
+  titleMatches: number;
+}
+
+export interface BoardLookupResult {
+  boards: BoardLookupHit[];
+  message: string | null;
+}
+
 export interface BoardInput {
   source: BoardSource;
   companyName: string;
@@ -137,7 +155,9 @@ export interface Profile {
   skills: string[];
   excludeTerms: string[];
   locations: string[];
+  remoteFrom: string[];
   boards: BoardInput[];
+  remoteBoards: RemoteBoards;
   searchCadence: SearchCadence;
   configured: boolean;
   aiAvailable: boolean;
@@ -152,7 +172,7 @@ export interface ProfileSuggestions {
 
 export interface NearMiss {
   title: string;
-  reason: 'location' | 'excluded';
+  reason: 'location' | 'excluded' | 'region';
   detail: string;
 }
 
@@ -166,6 +186,7 @@ export interface SourceSummary {
   droppedTitle: number | null;
   droppedExcluded: number | null;
   droppedLocation: number | null;
+  droppedRegion: number | null;
   added: number;
   alreadyHad: number;
   dismissed: number | null;
@@ -568,7 +589,8 @@ function normalizeNearMisses(value: unknown): NearMiss[] {
   const misses: NearMiss[] = [];
   for (const item of value) {
     const row = (item ?? {}) as Record<string, unknown>;
-    const reason = row.reason === 'location' || row.reason === 'excluded' ? row.reason : null;
+    const reason =
+      row.reason === 'location' || row.reason === 'excluded' || row.reason === 'region' ? row.reason : null;
     const title = readString(row.title)?.trim() ?? '';
     const detail = readString(row.detail)?.trim() ?? '';
     if (!reason || !title || !detail) continue;
@@ -589,6 +611,7 @@ function normalizeSourceSummary(item: unknown): SourceSummary {
     droppedTitle: optionalCount(row, 'droppedTitle'),
     droppedExcluded: optionalCount(row, 'droppedExcluded'),
     droppedLocation: optionalCount(row, 'droppedLocation'),
+    droppedRegion: optionalCount(row, 'droppedRegion'),
     added: 'added' in row ? readCount(row.added) : readCount(row.saved),
     alreadyHad: 'alreadyHad' in row ? readCount(row.alreadyHad) : 0,
     dismissed: optionalCount(row, 'dismissed'),
@@ -685,6 +708,7 @@ function normalizeProfile(
         ? readStringList(record.excludeTerms ?? record.exclude_terms)
         : (previous?.excludeTerms ?? []),
     locations: readStringList(record.locations),
+    remoteFrom: readStringList(record.remoteFrom ?? record.remote_from),
     boards: boards.map((item) => {
       const row = (item ?? {}) as Record<string, unknown>;
       const source = row.source === 'lever' || row.source === 'ashby' ? row.source : 'greenhouse';
@@ -694,11 +718,26 @@ function normalizeProfile(
         boardToken: readString(row.boardToken) ?? '',
       };
     }),
+    remoteBoards: normalizeRemoteBoards(record.remoteBoards),
     searchCadence: record.searchCadence === 'daily' ? 'daily' : 'off',
     configured: record.configured === true,
     aiAvailable: record.aiAvailable === true,
     fitAccountError: record.fitAccountError === true,
     suggested: normalizeSuggested(record.suggested),
+  };
+}
+
+function readFlag(record: Record<string, unknown>, key: string): boolean {
+  const value = record[key];
+  return typeof value === 'boolean' ? value : true;
+}
+
+function normalizeRemoteBoards(raw: unknown): RemoteBoards {
+  const record = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  return {
+    remotive: readFlag(record, 'remotive'),
+    remoteok: readFlag(record, 'remoteok'),
+    himalayas: readFlag(record, 'himalayas'),
   };
 }
 
@@ -805,6 +844,33 @@ export async function saveProfile(
     });
   } catch (error) {
     throw new Error(extractErrorMessage(error, 'Failed to save search settings'));
+  }
+}
+
+export async function lookupCompanyBoard(query: string): Promise<BoardLookupResult> {
+  try {
+    const { data } = await client.post<unknown>('/profile/boards/lookup', { query });
+    const record = (data ?? {}) as Record<string, unknown>;
+    const boards = Array.isArray(record.boards) ? record.boards : [];
+    return {
+      boards: boards.flatMap((item) => {
+        const row = (item ?? {}) as Record<string, unknown>;
+        const source = row.source === 'lever' || row.source === 'ashby' || row.source === 'greenhouse' ? row.source : null;
+        const token = readString(row.token)?.trim() ?? '';
+        if (!source || !token) return [];
+        return [
+          {
+            source,
+            token,
+            openRoles: readCount(row.openRoles),
+            titleMatches: readCount(row.titleMatches),
+          },
+        ];
+      }),
+      message: readString(record.message),
+    };
+  } catch (error) {
+    throw new Error(extractErrorMessage(error, 'Failed to look up that company'));
   }
 }
 

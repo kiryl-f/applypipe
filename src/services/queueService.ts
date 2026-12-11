@@ -18,7 +18,7 @@ export interface QueueTask {
 
 export interface NearMiss {
   title: string;
-  reason: 'location' | 'excluded';
+  reason: 'location' | 'excluded' | 'region';
   detail: string;
 }
 
@@ -31,6 +31,7 @@ export interface SearchSourceSummary {
   droppedTitle: number | null;
   droppedExcluded: number | null;
   droppedLocation: number | null;
+  droppedRegion: number | null;
   added: number;
   alreadyHad: number;
   dismissed: number | null;
@@ -125,7 +126,8 @@ function parseNearMisses(value: unknown): NearMiss[] {
   const misses: NearMiss[] = [];
   for (const item of value) {
     const row = (item ?? {}) as Record<string, unknown>;
-    const reason = row.reason === 'location' || row.reason === 'excluded' ? row.reason : null;
+    const reason =
+      row.reason === 'location' || row.reason === 'excluded' || row.reason === 'region' ? row.reason : null;
     const title = typeof row.title === 'string' ? row.title.trim() : '';
     const detail = typeof row.detail === 'string' ? row.detail.trim() : '';
     if (!reason || !title || !detail) continue;
@@ -147,6 +149,7 @@ export function parseSourceSummary(item: unknown): SearchSourceSummary {
     droppedTitle: optionalCount(row, 'droppedTitle'),
     droppedExcluded: optionalCount(row, 'droppedExcluded'),
     droppedLocation: optionalCount(row, 'droppedLocation'),
+    droppedRegion: optionalCount(row, 'droppedRegion'),
     added: 'added' in row ? readCount(row.added) : readCount(row.saved),
     alreadyHad: readCount(row.alreadyHad),
     dismissed: optionalCount(row, 'dismissed'),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SearchRun, SourceSummary } from './api';
-import { describeSearch, explainRun, sourceSummaryLine } from './searchPresentation';
+import { describeSearch, explainRun, sourceAttribution, sourceLabel, sourceSummaryLine } from './searchPresentation';
 
 const ADZUNA_SKIP = 'Adzuna skipped: add ADZUNA_APP_ID and ADZUNA_APP_KEY to search beyond company boards.';
 
@@ -13,6 +13,7 @@ function summary(partial: Partial<SourceSummary> & Pick<SourceSummary, 'company'
     droppedTitle: 0,
     droppedExcluded: 0,
     droppedLocation: 0,
+    droppedRegion: 0,
     added: 0,
     alreadyHad: 0,
     dismissed: 0,
@@ -146,6 +147,29 @@ test('an older result without drop counts still explains itself', () => {
   const explained = explainRun(run({ locations: [], summaries: [older] }));
   assert.equal(explained.headline, 'No new roles.');
   assert.equal(sourceSummaryLine(older, []), 'Cloudflare — checked 545, matched 0, 0 new');
+});
+
+test('remote board names show in the run, and an interval note is never the headline', () => {
+  assert.equal(sourceLabel('remotive'), 'Remotive');
+  assert.equal(sourceLabel('remoteok'), 'RemoteOK');
+  assert.equal(sourceLabel('himalayas'), 'Himalayas');
+  assert.equal(sourceAttribution('remoteok'), 'via Remote OK');
+  assert.equal(sourceAttribution('greenhouse'), null);
+
+  const note = 'Remotive checked 3 hours ago; next check in 9 hours';
+  const explained = explainRun(
+    run({
+      summaries: [summary({ company: 'Remotive', source: 'remotive', fetched: 14, added: 1, droppedTitle: 13 })],
+      notes: [note, ADZUNA_SKIP],
+    })
+  );
+  assert.equal(explained.headline, '1 new role: 1 from Remotive.');
+  assert.equal(explained.headline.includes('checked'), false);
+  assert.equal(explained.details.some((detail) => detail.text === note), true);
+
+  const idle = explainRun(run({ notes: [note] }));
+  assert.equal(idle.headline, 'No new roles.');
+  assert.equal(idle.details[0]?.text, note);
 });
 
 test('a source line names the largest drops', () => {

@@ -34,6 +34,10 @@ function migrate(db: sqlite3.Database): void {
     `ALTER TABLE profiles ADD COLUMN suggested_json TEXT`,
     `ALTER TABLE jobs ADD COLUMN fit_level INTEGER`,
     `ALTER TABLE profiles ADD COLUMN google_jobs_at TEXT`,
+    `ALTER TABLE profiles ADD COLUMN remotive_enabled INTEGER NOT NULL DEFAULT 1`,
+    `ALTER TABLE profiles ADD COLUMN remoteok_enabled INTEGER NOT NULL DEFAULT 1`,
+    `ALTER TABLE profiles ADD COLUMN himalayas_enabled INTEGER NOT NULL DEFAULT 1`,
+    `ALTER TABLE profiles ADD COLUMN remote_from TEXT NOT NULL DEFAULT '[]'`,
   ];
 
   for (const statement of statements) {
@@ -66,6 +70,15 @@ function migrate(db: sqlite3.Database): void {
     `ALTER TABLE dismissed_urls ADD COLUMN title TEXT`,
     ignoreDuplicateColumn(`ALTER TABLE dismissed_urls ADD COLUMN title TEXT`)
   );
+  db.run(`
+    CREATE TABLE IF NOT EXISTS source_checks (
+      user_id INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      checked_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, source),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )
+  `);
   db.run(`CREATE INDEX IF NOT EXISTS idx_jobs_user_status ON jobs(user_id, status)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id)`);
   db.run(`CREATE INDEX IF NOT EXISTS idx_queue_user_status ON job_queue(user_id, status)`);
@@ -177,6 +190,9 @@ export function setupDatabase(dbPath: string): sqlite3.Database {
         locations TEXT NOT NULL DEFAULT '[]',
         search_cadence TEXT NOT NULL DEFAULT 'off',
         google_jobs_at TEXT,
+        remotive_enabled INTEGER NOT NULL DEFAULT 1,
+        remoteok_enabled INTEGER NOT NULL DEFAULT 1,
+        himalayas_enabled INTEGER NOT NULL DEFAULT 1,
         updated_at TEXT NOT NULL DEFAULT (datetime('now')),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       )

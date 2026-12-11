@@ -29,16 +29,16 @@
       detail: 'Roles are saved only if the title matches.',
     },
     {
-      title: 'Company boards',
+      title: 'Job sources',
       done: readiness.hasBoards,
-      detail: 'Greenhouse, Lever, or Ashby boards to search.',
+      detail: 'Company boards or remote job boards to search.',
     },
   ]);
 </script>
 
 {#if complete}
   <p class="steps__ready">
-    Resume, job titles, and company boards are set.
+    Resume, job titles, and job sources are set.
     <a class="btn btn--ghost steps__link" href={ROUTES.jobs} data-router-link>Go to Jobs</a>
   </p>
 {:else}

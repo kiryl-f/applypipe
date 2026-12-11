@@ -96,7 +96,9 @@
     try {
       const profile = await fetchProfile();
       const boards = profile.boards.filter((board) => board.companyName.trim() && board.boardToken.trim());
-      ready = profile.titleTerms.length > 0 && boards.length > 0;
+      const remote =
+        profile.remoteBoards.remotive || profile.remoteBoards.remoteok || profile.remoteBoards.himalayas;
+      ready = profile.titleTerms.length > 0 && (boards.length > 0 || remote);
       searchCadence = profile.searchCadence;
     } catch {
       ready = false;
@@ -234,7 +236,7 @@
     display: flex;
     gap: 2px;
     align-self: stretch;
-    min-width: 0;
+    flex-shrink: 0;
   }
 
   .tab {
@@ -280,7 +282,9 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    flex: 1 1 auto;
     min-width: 0;
+    justify-content: flex-end;
   }
 
   .queue-hint {
@@ -298,7 +302,9 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    flex: 1 1 auto;
     min-width: 0;
+    max-width: 360px;
   }
 
   .search-status {
@@ -310,7 +316,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 280px;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
     text-align: left;
   }
 

@@ -1,5 +1,11 @@
 import sqlite3 from 'sqlite3';
 import { all, get, run } from '../db/query';
+import {
+  DEFAULT_REMOTE_BOARDS,
+  REMOTE_BOARD_IDS,
+  RemoteBoardId,
+  RemoteBoardSettings,
+} from '../scraper/remoteBoards';
 import { ProfileSuggestions } from './suggestPrompt';
 
 export const BOARD_SOURCES = ['greenhouse', 'lever', 'ashby'] as const;
@@ -30,7 +36,9 @@ export interface ProfileRecord {
   skills: string[];
   excludeTerms: string[];
   locations: string[];
+  remoteFrom: string[];
   boards: BoardRecord[];
+  remoteBoards: RemoteBoardSettings;
   searchCadence: SearchCadence;
   configured: boolean;
   suggested: ProfileSuggestions | null;
@@ -44,7 +52,9 @@ export interface ProfileInput {
   skills?: unknown;
   excludeTerms?: unknown;
   locations?: unknown;
+  remoteFrom?: unknown;
   boards?: unknown;
+  remoteBoards?: unknown;
   searchCadence?: unknown;
 }
 
@@ -56,6 +66,10 @@ interface ProfileRow {
   locations: string;
   search_cadence: string | null;
   suggested_json: string | null;
+  remotive_enabled: number | null;
+  remoteok_enabled: number | null;
+  himalayas_enabled: number | null;
+  remote_from: string | null;
 }
 
 function readCadence(value: string | null | undefined): SearchCadence {
@@ -65,6 +79,36 @@ function readCadence(value: string | null | undefined): SearchCadence {
 function parseCadence(value: unknown): SearchCadence {
   if (value === 'off' || value === 'daily') return value;
   throw new ProfileValidationError('Search cadence must be off or daily');
+}
+
+function flag(value: number | null | undefined): boolean {
+  return value === undefined || value === null || value !== 0;
+}
+
+function readRemoteBoards(row: ProfileRow | undefined): RemoteBoardSettings {
+  if (!row) return { ...DEFAULT_REMOTE_BOARDS };
+  return {
+    remotive: flag(row.remotive_enabled),
+    remoteok: flag(row.remoteok_enabled),
+    himalayas: flag(row.himalayas_enabled),
+  };
+}
+
+function parseRemoteBoards(value: unknown, current: RemoteBoardSettings): RemoteBoardSettings {
+  if (value === undefined) return current;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ProfileValidationError('remoteBoards must be an object');
+  }
+  const record = value as Record<string, unknown>;
+  const next = { ...current };
+  for (const id of REMOTE_BOARD_IDS) {
+    if (record[id] === undefined) continue;
+    if (typeof record[id] !== 'boolean') {
+      throw new ProfileValidationError(`${id} must be true or false`);
+    }
+    next[id] = record[id];
+  }
+  return next;
 }
 
 interface BoardRow {
@@ -221,6 +265,8 @@ export interface ProfileService {
   listUsersWithResume(): Promise<number[]>;
   getGoogleJobsAt(userId: number): Promise<string | null>;
   markGoogleJobsAttempt(userId: number, at: string): Promise<void>;
+  getSourceCheckedAt(userId: number, source: RemoteBoardId): Promise<string | null>;
+  markSourceChecked(userId: number, source: RemoteBoardId, at: string): Promise<void>;
 }
 
 export function createProfileService(db: sqlite3.Database): ProfileService {
@@ -228,7 +274,8 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
     getProfile: async (userId: number): Promise<ProfileRecord> => {
       const row = await get<ProfileRow>(
         db,
-        `SELECT resume, keywords, skills, exclude_terms, locations, search_cadence, suggested_json
+        `SELECT resume, keywords, skills, exclude_terms, locations, remote_from, search_cadence, suggested_json,
+                remotive_enabled, remoteok_enabled, himalayas_enabled
          FROM profiles WHERE user_id = ?`,
         [userId]
       );
@@ -240,7 +287,9 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
           skills: [],
           excludeTerms: [],
           locations: [],
+          remoteFrom: [],
           boards,
+          remoteBoards: { ...DEFAULT_REMOTE_BOARDS },
           searchCadence: 'off',
           configured: false,
           suggested: null,
@@ -252,7 +301,9 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
         skills: parseStringArray(row.skills),
         excludeTerms: parseStringArray(row.exclude_terms),
         locations: parseStringArray(row.locations),
+        remoteFrom: parseStringArray(row.remote_from),
         boards,
+        remoteBoards: readRemoteBoards(row),
         searchCadence: readCadence(row.search_cadence),
         configured: true,
         suggested: parseSuggestions(row.suggested_json),
@@ -262,7 +313,8 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
     saveProfile: async (userId: number, input: ProfileInput): Promise<ProfileRecord> => {
       const current = await get<ProfileRow>(
         db,
-        `SELECT resume, keywords, skills, exclude_terms, locations, search_cadence, suggested_json
+        `SELECT resume, keywords, skills, exclude_terms, locations, remote_from, search_cadence, suggested_json,
+                remotive_enabled, remoteok_enabled, himalayas_enabled
          FROM profiles WHERE user_id = ?`,
         [userId]
       );
@@ -291,7 +343,12 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
         input.locations !== undefined
           ? asStringList(input.locations, 'locations', 8)
           : parseStringArray(current?.locations);
+      const remoteFrom =
+        input.remoteFrom !== undefined
+          ? asStringList(input.remoteFrom, 'remote from', 20)
+          : parseStringArray(current?.remote_from);
       const boards = input.boards !== undefined ? parseBoards(input.boards) : null;
+      const remoteBoards = parseRemoteBoards(input.remoteBoards, readRemoteBoards(current));
       const searchCadence =
         input.searchCadence !== undefined ? parseCadence(input.searchCadence) : readCadence(current?.search_cadence);
 
@@ -299,15 +356,22 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
       try {
         await run(
           db,
-          `INSERT INTO profiles (user_id, resume, keywords, skills, exclude_terms, locations, search_cadence, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+          `INSERT INTO profiles (
+             user_id, resume, keywords, skills, exclude_terms, locations, remote_from, search_cadence,
+             remotive_enabled, remoteok_enabled, himalayas_enabled, updated_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
            ON CONFLICT(user_id) DO UPDATE SET
              resume = excluded.resume,
              keywords = excluded.keywords,
              skills = excluded.skills,
              exclude_terms = excluded.exclude_terms,
              locations = excluded.locations,
+             remote_from = excluded.remote_from,
              search_cadence = excluded.search_cadence,
+             remotive_enabled = excluded.remotive_enabled,
+             remoteok_enabled = excluded.remoteok_enabled,
+             himalayas_enabled = excluded.himalayas_enabled,
              updated_at = datetime('now')`,
           [
             userId,
@@ -316,7 +380,11 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
             JSON.stringify(skills),
             JSON.stringify(excludeTerms),
             JSON.stringify(locations),
+            JSON.stringify(remoteFrom),
             searchCadence,
+            remoteBoards.remotive ? 1 : 0,
+            remoteBoards.remoteok ? 1 : 0,
+            remoteBoards.himalayas ? 1 : 0,
           ]
         );
 
@@ -385,6 +453,26 @@ export function createProfileService(db: sqlite3.Database): ProfileService {
       const result = await run(db, `UPDATE profiles SET google_jobs_at = ? WHERE user_id = ?`, [at, userId]);
       if (result.changes > 0) return;
       await run(db, `INSERT INTO profiles (user_id, google_jobs_at) VALUES (?, ?)`, [userId, at]);
+    },
+
+    getSourceCheckedAt: async (userId: number, source: RemoteBoardId): Promise<string | null> => {
+      const row = await get<{ checked_at: string | null }>(
+        db,
+        `SELECT checked_at FROM source_checks WHERE user_id = ? AND source = ?`,
+        [userId, source]
+      );
+      const value = row?.checked_at?.trim();
+      return value || null;
+    },
+
+    markSourceChecked: async (userId: number, source: RemoteBoardId, at: string): Promise<void> => {
+      await run(
+        db,
+        `INSERT INTO source_checks (user_id, source, checked_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(user_id, source) DO UPDATE SET checked_at = excluded.checked_at`,
+        [userId, source, at]
+      );
     },
   };
 }

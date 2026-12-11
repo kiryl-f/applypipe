@@ -96,6 +96,7 @@ async function main(): Promise<void> {
         skills: profile.skills,
         excludeTerms: profile.excludeTerms,
         locations: profile.locations,
+        remoteFrom: profile.remoteFrom,
       }
     );
     const nextReasons = canonical(result.include ? result.reasons : null);

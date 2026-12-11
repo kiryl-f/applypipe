@@ -187,3 +187,111 @@ test('remote also matches distributed, anywhere, work from home, wfh, and remote
   const hybrid = matchJob(job({ title: 'Marketing Manager', location: 'Hybrid - San Francisco' }), criteria);
   assert.deepEqual(hybrid.reject, { rule: 'location', detail: 'Hybrid - San Francisco' });
 });
+
+test('remote from filters remote-board restrictions after the location check passes', () => {
+  const criteria: MatchCriteria = {
+    titleTerms: ['engineer'],
+    skills: [],
+    excludeTerms: [],
+    locations: ['remote'],
+    remoteFrom: ['Europe', 'Poland', 'Worldwide'],
+  };
+
+  assert.equal(matchJob(job({ title: 'Full Stack Engineer', location: 'Remote' }), criteria).include, true);
+  assert.equal(
+    matchJob(
+      job({ title: 'Full Stack Engineer', location: 'Remote · Poland', remoteRegions: ['Poland'] }),
+      criteria
+    ).include,
+    true
+  );
+  assert.equal(
+    matchJob(
+      job({
+        title: 'Full Stack Engineer',
+        location: 'Remote · Europe, Middle East',
+        remoteRegions: ['Europe', 'Middle East'],
+      }),
+      criteria
+    ).include,
+    true
+  );
+  const china = matchJob(
+    job({ title: 'Full Stack Engineer (China)', location: 'Remote · China', remoteRegions: ['China'] }),
+    criteria
+  );
+  assert.equal(china.include, false);
+  assert.deepEqual(china.reject, { rule: 'region', detail: 'China' });
+
+  const anywhere = matchJob(
+    job({ title: 'Full Stack Engineer (China)', location: 'Remote · China', remoteRegions: ['China'] }),
+    { ...criteria, remoteFrom: ['Anywhere'] }
+  );
+  assert.equal(anywhere.include, true);
+
+  const empty = matchJob(
+    job({ title: 'Full Stack Engineer (China)', location: 'Remote · China', remoteRegions: ['China'] }),
+    { ...criteria, remoteFrom: [] }
+  );
+  assert.equal(empty.include, true);
+
+  const himalayas = fixtureHimalayasRole();
+  const beyondFirstFour = matchJob(himalayas, criteria);
+  assert.equal(beyondFirstFour.include, true);
+});
+
+function fixtureHimalayasRole(): ScrapedJob {
+  const restrictions = [
+    'Anguilla',
+    'Antigua and Barbuda',
+    'Argentina',
+    'Aruba',
+    'Poland',
+    'Bahamas',
+    'Barbados',
+    'Belize',
+    'Bermuda',
+    'Bolivia',
+    'Bonaire, Sint Eustatius and Saba',
+    'Brazil',
+    'Cayman Islands',
+    'Chile',
+    'Colombia',
+    'Costa Rica',
+    'Cuba',
+    'Dominica',
+    'Dominican Republic',
+    'Ecuador',
+    'El Salvador',
+    'Falkland Islands (Malvinas)',
+    'Grenada',
+    'Guatemala',
+    'Guyana',
+    'Haiti',
+    'Honduras',
+    'Jamaica',
+    'Mexico',
+    'Montserrat',
+    'Nicaragua',
+    'Panama',
+    'Paraguay',
+    'Peru',
+    'Puerto Rico',
+    'Saint Kitts and Nevis',
+    'Saint Lucia',
+    'Saint Vincent and the Grenadines',
+    'South Georgia and the South Sandwich Islands',
+    'Suriname',
+    'Trinidad and Tobago',
+    'Turks and Caicos Islands',
+    'Uruguay',
+    'Venezuela',
+    'Virgin Islands, British',
+    'Virgin Islands, U.S.',
+  ];
+  return job({
+    title: 'Senior Full Stack Engineer',
+    location: `Remote · ${restrictions.slice(0, 4).join(', ')} + ${restrictions.length - 4} more`,
+    remoteRegions: restrictions,
+  });
+}

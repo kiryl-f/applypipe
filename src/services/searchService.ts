@@ -2,10 +2,15 @@ import sqlite3 from 'sqlite3';
 import { Config } from '../config';
 import { isUniqueConstraint } from '../db/errors';
 import { cleanLocation } from '../scraper/html';
+import { RemoteBoardId } from '../scraper/remoteBoards';
 import { createAdzunaScraper } from '../scraper/sources/adzunaScraper';
 import { createAshbyScraper } from '../scraper/sources/ashbyScraper';
 import { createGreenhouseScraper } from '../scraper/sources/greenhouseScraper';
+import { createHimalayasScraper } from '../scraper/sources/himalayasScraper';
 import { createLeverScraper } from '../scraper/sources/leverScraper';
+import { createLinkedinScraper } from '../scraper/sources/linkedinScraper';
+import { createRemoteOkScraper } from '../scraper/sources/remoteokScraper';
+import { createRemotiveScraper } from '../scraper/sources/remotiveScraper';
 import { JobScraper, ScrapedJob } from '../scraper/types';
 import { logger } from '../utils/logger';
 import { createJobService } from './jobService';
@@ -16,14 +21,26 @@ interface CountedSourceSummary extends SearchSourceSummary {
   droppedTitle: number;
   droppedExcluded: number;
   droppedLocation: number;
+  droppedRegion: number;
   dismissed: number;
   overCap: number;
   saveErrors: number;
 }
-import { MatchCriteria, matchJob } from './searchMatch';
+
+const REMOTE_BOARD_NAMES = new Set<string>(['remotive', 'remoteok', 'himalayas']);
+import { MatchCriteria, matchJob, titleMatches } from './searchMatch';
+import { planRemoteFetches } from './sourceInterval';
 
 const SAVE_CAP = 40;
 const NEAR_MISS_CAP = 3;
+
+function aggregateSearchCapNote(label: string, titleCount: number, locationCount: number): string | null {
+  const limited: string[] = [];
+  if (titleCount > 4) limited.push('the first 4 job titles');
+  if (locationCount > 2) limited.push('the first 2 locations');
+  if (limited.length === 0) return null;
+  return `${label} searched ${limited.join(' and ')}.`;
+}
 
 export interface SearchRunResult {
   summaries: SearchSourceSummary[];
@@ -69,6 +86,12 @@ function normalizePostedAt(value: string | undefined): string | undefined {
   return date.toISOString();
 }
 
+function createRemoteScraper(id: RemoteBoardId, titleTerms: string[]): JobScraper {
+  if (id === 'remotive') return createRemotiveScraper();
+  if (id === 'remoteok') return createRemoteOkScraper();
+  return createHimalayasScraper({ titleTerms });
+}
+
 function scraperForBoard(board: BoardRecord): JobScraper | null {
   if (board.source === 'greenhouse') {
     return createGreenhouseScraper({ boardToken: board.boardToken, companyName: board.companyName });
@@ -100,6 +123,7 @@ function emptySummary(scraper: JobScraper): CountedSourceSummary {
     droppedTitle: 0,
     droppedExcluded: 0,
     droppedLocation: 0,
+    droppedRegion: 0,
     alreadyHad: 0,
     dismissed: 0,
     added: 0,
@@ -114,6 +138,9 @@ function emptySummary(scraper: JobScraper): CountedSourceSummary {
 export interface SearchDependencies {
   /** When set, these sources are searched instead of the profile's boards. */
   scrapers?: JobScraper[];
+  /** When set, used for due remote boards instead of the live clients. */
+  remoteScrapers?: Partial<Record<RemoteBoardId, JobScraper>>;
+  now?: () => number;
 }
 
 export function createSearchService(db: sqlite3.Database, appConfig: Config, deps: SearchDependencies = {}) {
@@ -136,13 +163,18 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config, dep
     await report('fetching');
     let scraped: ScrapedJob[];
     try {
-      scraped = await scraper.scrape();
+      scraped = await scraper.scrape({ onNote: (note) => notes.push(note) });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       summary.errors = 1;
       summary.errorMessage = clip(message);
       logger.error(`Search source failed: ${scraper.name}`, { error: message, userId });
       return summary;
+    }
+
+    if (REMOTE_BOARD_NAMES.has(scraper.name)) {
+      const checkedAt = new Date(deps.now ? deps.now() : Date.now()).toISOString();
+      await profiles.markSourceChecked(userId, scraper.name as RemoteBoardId, checkedAt);
     }
 
     await report('matching');
@@ -161,6 +193,11 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config, dep
           summary.droppedLocation += 1;
           if (summary.nearMisses.length < NEAR_MISS_CAP && job.title?.trim()) {
             summary.nearMisses.push({ title: job.title.trim(), reason: 'location', detail: reject.detail });
+          }
+        } else if (reject?.rule === 'region') {
+          summary.droppedRegion += 1;
+          if (summary.nearMisses.length < NEAR_MISS_CAP && job.title?.trim()) {
+            summary.nearMisses.push({ title: job.title.trim(), reason: 'region', detail: reject.detail });
           }
         } else {
           summary.droppedTitle += 1;
@@ -261,6 +298,7 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config, dep
       skills: profile.skills,
       excludeTerms: profile.excludeTerms,
       locations: profile.locations,
+      remoteFrom: profile.remoteFrom,
     };
     const scrapers: JobScraper[] = [];
 
@@ -271,6 +309,22 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config, dep
         if (!board.enabled) continue;
         const scraper = scraperForBoard(board);
         if (scraper) scrapers.push(scraper);
+      }
+    }
+
+    const includeRemote = deps.remoteScrapers !== undefined || deps.scrapers === undefined;
+    if (includeRemote) {
+      const checkedAt: Partial<Record<RemoteBoardId, string | null>> = {};
+      for (const id of ['remotive', 'remoteok', 'himalayas'] as const) {
+        checkedAt[id] = await profiles.getSourceCheckedAt(userId, id);
+      }
+      const now = deps.now ? deps.now() : Date.now();
+      const plan = planRemoteFetches({ enabled: profile.remoteBoards, checkedAt, now });
+      notes.push(...plan.notes);
+      for (const id of plan.fetch) {
+        const scraper = deps.remoteScrapers ? deps.remoteScrapers[id] : createRemoteScraper(id, profile.titleTerms);
+        if (!scraper) continue;
+        scrapers.push(scraper);
       }
     }
 
@@ -288,16 +342,25 @@ export function createSearchService(db: sqlite3.Database, appConfig: Config, dep
           locations: profile.locations,
         })
       );
-      const limited: string[] = [];
-      if (profile.titleTerms.length > 4) limited.push('the first 4 job titles');
-      if (profile.locations.length > 2) limited.push('the first 2 locations');
-      if (limited.length > 0) {
-        notes.push(`Adzuna searched ${limited.join(' and ')}.`);
-      }
+      const adzunaNote = aggregateSearchCapNote('Adzuna', profile.titleTerms.length, profile.locations.length);
+      if (adzunaNote) notes.push(adzunaNote);
+    }
+
+    if (appConfig.linkedin.enabled) {
+      scrapers.push(
+        createLinkedinScraper({
+          titleTerms: profile.titleTerms,
+          locations: profile.locations,
+          remoteFrom: profile.remoteFrom,
+          wantsDescription: (job) => titleMatches(job.title, profile.titleTerms),
+        })
+      );
+      const linkedinNote = aggregateSearchCapNote('LinkedIn', profile.titleTerms.length, profile.locations.length);
+      if (linkedinNote) notes.push(linkedinNote);
     }
 
     if (scrapers.length === 0) {
-      notes.unshift('No sources were searched. Add a company board or an Adzuna API key.');
+      notes.unshift('No sources were searched. Add a company board or turn on a remote job board.');
     }
 
     const [urls, dismissed, roles] = await Promise.all([

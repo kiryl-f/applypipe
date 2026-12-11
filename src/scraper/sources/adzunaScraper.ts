@@ -1,6 +1,7 @@
 import axios, { AxiosInstance } from 'axios';
 import { cleanLocation, stripHtml } from '../html.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
+import { jobSourceHeaders } from '../userAgent.js';
 
 interface AdzunaJob {
   id?: string | number;
@@ -74,10 +75,7 @@ export function createAdzunaScraper(config: AdzunaScraperOptions): JobScraper {
             timeout: timeoutMs,
             signal: options.signal,
             params,
-            headers: {
-              Accept: 'application/json',
-              'User-Agent': 'ApplyPipe/1.0',
-            },
+            headers: jobSourceHeaders(),
             validateStatus: () => true,
           });
 

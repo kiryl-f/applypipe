@@ -7,13 +7,19 @@
     type BoardInput,
     type Profile,
     type ProfileSuggestions,
+    type RemoteBoards,
     type SearchCadence,
   } from '../lib/api';
   import BoardEditor from './BoardEditor.svelte';
+  import CompanyLookup from './CompanyLookup.svelte';
+  import RemoteBoardToggles from './RemoteBoards.svelte';
   import LoadingBlock from './LoadingBlock.svelte';
   import InlineFeedback from './InlineFeedback.svelte';
   import SetupSteps from './SetupSteps.svelte';
   import { FIT_ACCOUNT_MESSAGE } from '../lib/searchPresentation';
+
+  // The server reads this value as no region limit.
+  const ANYWHERE = 'Anywhere';
 
   const DEFAULT_BOARDS: BoardInput[] = [
     { source: 'greenhouse', companyName: 'Cloudflare', boardToken: 'cloudflare' },
@@ -28,8 +34,11 @@
   let skillsText = $state('');
   let excludeText = $state('');
   let locationsText = $state('');
+  let remoteFromText = $state('');
+  let remoteAnywhere = $state(true);
   let resume = $state('');
   let boards = $state<BoardInput[]>([]);
+  let remoteBoards = $state<RemoteBoards>({ remotive: true, remoteok: true, himalayas: true });
   let searchCadence = $state<SearchCadence>('off');
   let aiAvailable = $state(true);
   let fitAccountError = $state(false);
@@ -39,7 +48,9 @@
   const readiness = $derived.by(() => {
     const hasResume = resume.trim().length > 0;
     const hasTitles = splitList(titlesText).length > 0;
-    const hasBoards = boards.some((b) => b.companyName.trim() && b.boardToken.trim());
+    const hasCompanyBoards = boards.some((b) => b.companyName.trim() && b.boardToken.trim());
+    const hasRemote = remoteBoards.remotive || remoteBoards.remoteok || remoteBoards.himalayas;
+    const hasBoards = hasCompanyBoards || hasRemote;
     const readyForSearch = hasTitles && hasBoards;
     const steps = [hasResume, hasTitles, hasBoards];
     const doneCount = steps.filter(Boolean).length;
@@ -75,11 +86,15 @@
     skillsText = profile.skills.join(', ');
     excludeText = profile.excludeTerms.join(', ');
     locationsText = profile.locations.join(', ');
+    const places = profile.remoteFrom.filter((place) => place.trim().toLowerCase() !== ANYWHERE.toLowerCase());
+    remoteAnywhere = places.length === 0 || places.length < profile.remoteFrom.length;
+    remoteFromText = remoteAnywhere ? '' : places.join(', ');
     resume = profile.resume;
     searchCadence = profile.searchCadence;
     aiAvailable = profile.aiAvailable;
     fitAccountError = profile.fitAccountError;
     suggested = profile.suggested;
+    remoteBoards = { ...profile.remoteBoards };
     if (profile.boards.length > 0) {
       boards = profile.boards.map((board) => ({ ...board }));
     } else if (profile.configured) {
@@ -96,7 +111,9 @@
       skills: splitList(skillsText),
       excludeTerms: splitList(excludeText),
       locations: splitList(locationsText),
+      remoteFrom: remoteAnywhere ? [ANYWHERE] : splitList(remoteFromText),
       boards: boards.filter((board) => board.companyName.trim() || board.boardToken.trim()),
+      remoteBoards,
       searchCadence,
     };
   }
@@ -135,6 +152,20 @@
       skillsText = next.join(', ');
     }
     await save();
+  }
+
+  function addLookedUpBoard(board: BoardInput): void {
+    const key = `${board.source}:${board.boardToken.trim().toLowerCase()}`;
+    const exists = boards.some((item) => `${item.source}:${item.boardToken.trim().toLowerCase()}` === key);
+    if (exists) {
+      savedNote = `${board.companyName} is already in your company boards.`;
+      error = null;
+      return;
+    }
+    const kept = boards.filter((item) => item.companyName.trim() || item.boardToken.trim());
+    boards = [...kept, board];
+    savedNote = `Added ${board.companyName}. Save profile to keep it.`;
+    error = null;
   }
 
   async function onUpload(event: Event): Promise<void> {
@@ -290,6 +321,25 @@
           />
         </label>
 
+        <div class="field">
+          <span class="field__label" id="remote-from-label">Remote from</span>
+          <span class="field__hint">Where you can work remotely from. Remote boards and LinkedIn search these places.</span>
+          <label class="field__check">
+            <input type="checkbox" bind:checked={remoteAnywhere} disabled={saving} />
+            <span>Anywhere</span>
+          </label>
+          {#if !remoteAnywhere}
+            <input
+              class="field__input"
+              type="text"
+              aria-labelledby="remote-from-label"
+              bind:value={remoteFromText}
+              placeholder="Poland, European Union, Worldwide"
+              disabled={saving}
+            />
+          {/if}
+        </div>
+
         <label class="field">
           <span class="field__label">Automatic search</span>
           <select class="field__input" bind:value={searchCadence} disabled={saving}>
@@ -300,8 +350,18 @@
 
       </section>
 
+      <section class="form-group" aria-labelledby="remote-heading">
+        <h2 id="remote-heading" class="form-group__title">Remote job boards</h2>
+        <RemoteBoardToggles
+          boards={remoteBoards}
+          disabled={saving}
+          onchange={(next) => (remoteBoards = next)}
+        />
+      </section>
+
       <section class="form-group" aria-labelledby="sources-heading">
         <h2 id="sources-heading" class="form-group__title">Sources</h2>
+        <CompanyLookup disabled={saving} onadd={addLookedUpBoard} />
         <BoardEditor boards={boards} disabled={saving} onchange={(next) => (boards = next)} />
         <p class="profile__adzuna">
           To search beyond these boards, set <code>ADZUNA_APP_ID</code> and <code>ADZUNA_APP_KEY</code> on the server.
@@ -418,5 +478,18 @@
     .profile {
       padding: 16px;
     }
+  }
+
+  .field__check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+  }
+
+  .field__check input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
   }
 </style>

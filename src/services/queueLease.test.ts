@@ -81,7 +81,7 @@ test('a running search reports progress without replacing the last result', asyn
   assert.equal(running.searchProgress?.step, 'fetching');
 
   await queue.completeJob(current.queueId, {
-    summaries: [{ source: 'greenhouse:cloudflare', company: 'Cloudflare', fetched: 3, matched: 1, added: 1, alreadyHad: 0, droppedTitle: 2, droppedExcluded: 0, droppedLocation: 0, dismissed: 0, overCap: 0, saveErrors: 0, errors: 0, errorMessage: null, nearMisses: [] }],
+    summaries: [{ source: 'greenhouse:cloudflare', company: 'Cloudflare', fetched: 3, matched: 1, added: 1, alreadyHad: 0, droppedTitle: 2, droppedExcluded: 0, droppedLocation: 0, droppedRegion: 0, dismissed: 0, overCap: 0, saveErrors: 0, errors: 0, errorMessage: null, nearMisses: [] }],
     notes: ['Adzuna skipped: add ADZUNA_APP_ID and ADZUNA_APP_KEY to search beyond company boards.'],
     locations: ['remote'],
   });

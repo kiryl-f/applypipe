@@ -81,6 +81,14 @@ export function formatMatchReason(reasons: MatchReasons | null): string | null {
   return `Matched: ${parts.join(' · ')}`;
 }
 
+/** Followed credit line required by Remotive, Remote OK, and Himalayas. */
+export function sourceAttribution(source: string | null): string | null {
+  if (source === 'remotive') return 'via Remotive';
+  if (source === 'remoteok') return 'via Remote OK';
+  if (source === 'himalayas') return 'via Himalayas';
+  return null;
+}
+
 export function sourceLabel(value: string | null): string {
   switch (value) {
     case 'greenhouse':
@@ -91,6 +99,12 @@ export function sourceLabel(value: string | null): string {
       return 'Ashby';
     case 'adzuna':
       return 'Adzuna';
+    case 'remotive':
+      return 'Remotive';
+    case 'remoteok':
+      return 'RemoteOK';
+    case 'himalayas':
+      return 'Himalayas';
     case 'linkedin':
       return 'LinkedIn';
     case 'indeed':
@@ -153,6 +167,7 @@ export function sourceSummaryLine(row: SourceSummary, locations: string[]): stri
     row.droppedTitle === null ||
     row.droppedExcluded === null ||
     row.droppedLocation === null ||
+    row.droppedRegion === null ||
     row.dismissed === null ||
     row.overCap === null ||
     row.saveErrors === null
@@ -163,6 +178,7 @@ export function sourceSummaryLine(row: SourceSummary, locations: string[]): stri
   if (row.droppedTitle > 0) parts.push(`${row.droppedTitle} not your titles`);
   if (row.droppedExcluded > 0) parts.push(`${row.droppedExcluded} excluded`);
   if (row.droppedLocation > 0) parts.push(`${row.droppedLocation} ${remoteOnly(locations) ? 'not remote' : 'not your location'}`);
+  if (row.droppedRegion > 0) parts.push(`${row.droppedRegion} not open to your region`);
   if (row.alreadyHad > 0) parts.push(`${row.alreadyHad} already in your list`);
   if (row.dismissed > 0) parts.push(`${row.dismissed} dismissed`);
   if (row.overCap > 0) parts.push(`${row.overCap} past the save limit`);
@@ -198,6 +214,7 @@ function countsKnown(run: SearchRun): boolean {
         row.droppedTitle !== null &&
         row.droppedExcluded !== null &&
         row.droppedLocation !== null &&
+        row.droppedRegion !== null &&
         row.dismissed !== null &&
         row.overCap !== null &&
         row.saveErrors !== null
@@ -211,7 +228,14 @@ function total(run: SearchRun, field: 'fetched' | 'added' | 'alreadyHad'): numbe
 
 function knownTotal(
   run: SearchRun,
-  field: 'droppedTitle' | 'droppedExcluded' | 'droppedLocation' | 'dismissed' | 'overCap' | 'saveErrors'
+  field:
+    | 'droppedTitle'
+    | 'droppedExcluded'
+    | 'droppedLocation'
+    | 'droppedRegion'
+    | 'dismissed'
+    | 'overCap'
+    | 'saveErrors'
 ): number {
   return run.summaries.reduce((sum, row) => sum + (row[field] ?? 0), 0);
 }
@@ -317,7 +341,7 @@ export function explainRun(run: SearchRun | null): RunExplanation {
 
   const details: RunDetail[] = [];
   const push = (text: string, error: boolean): void => {
-    if (details.length >= 3) return;
+    if (details.length >= 6) return;
     if (text === headline) return;
     if (details.some((detail) => detail.text === text)) return;
     details.push({ text, error });
@@ -378,7 +402,7 @@ export function describeSearch(options: {
   }
   if (options.ready === false) {
     return {
-      message: 'Add job titles and company boards in',
+      message: 'Add job titles and a job source in',
       linkLabel: 'Profile',
       link: 'profile',
     };

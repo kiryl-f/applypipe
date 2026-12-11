@@ -1,6 +1,7 @@
 import axios, { AxiosInstance } from 'axios';
 import { cleanLocation, stripHtml } from '../html.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
+import { jobSourceHeaders } from '../userAgent.js';
 
 interface GreenhouseDepartment {
   name?: string;
@@ -67,10 +68,7 @@ export function createGreenhouseScraper(config: GreenhouseScraperOptions): JobSc
       const res = await client.get<GreenhouseBoardResponse>(endpoint, {
         timeout: timeoutMs,
         signal: options.signal,
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'ApplyPipe/1.0',
-        },
+        headers: jobSourceHeaders(),
         validateStatus: () => true,
       });
 

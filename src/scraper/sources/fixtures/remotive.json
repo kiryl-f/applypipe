@@ -1,0 +1,55 @@
+{
+  "job-count": 5,
+  "jobs": [
+    {
+      "id": 2091165,
+      "url": "https://remotive.com/remote-jobs/software-development/full-stack-developer-2091165",
+      "title": "Full-Stack Developer",
+      "company_name": "Fluence International, Inc.",
+      "category": "Software Development",
+      "job_type": "contract",
+      "publication_date": "2026-11-29T18:56:57",
+      "candidate_required_location": "Worldwide",
+      "description": "<p>We\u2019re looking for a pragmatic, security-minded Full-Stack Developer to help build and scale Fluence\u2019s B2B products used by clinicians, researchers, and organizations in psychedelic</p><ul><li>TypeScript &amp; remote work</li></ul>"
+    },
+    {
+      "id": 2091179,
+      "url": "https://remotive.com/remote-jobs/software-development/wordpress-theme-plugin-developer-2091179",
+      "title": "WordPress Theme & Plugin Developer",
+      "company_name": "Steward Web Development",
+      "category": "Software Development",
+      "job_type": "contract",
+      "publication_date": "2026-11-24T10:31:32",
+      "candidate_required_location": "Americas, LATAM, Canada, USA timezones",
+      "description": "<p>About the Role We're seeking a talented Fullstack WordPress Developer with strong expertise in custom theme and plugin development. You'll work on WordPress projects, including the</p><ul><li>TypeScript &amp; remote work</li></ul>"
+    },
+    {
+      "id": 2069746,
+      "url": "https://remotive.com/remote-jobs/software-development/tech-lead-full-stack-rails-engineer-2069746",
+      "title": "Tech Lead Full-Stack Rails Engineer",
+      "company_name": "Mitre Media",
+      "category": "Software Development",
+      "job_type": "full_time",
+      "publication_date": "2026-11-14T20:33:53",
+      "candidate_required_location": "USA, Canada, USA timezones",
+      "description": "<p>About Mitre Media Mitre Media is redefining FinTech with AI-driven tools that empower millions of investors. Our portfolio, including Dividend.com and MutualFunds.com, leverages LL</p><ul><li>TypeScript &amp; remote work</li></ul>"
+    },
+    {
+      "id": 2091136,
+      "url": "https://remotive.com/remote-jobs/software-development/senior-react-full-stack-developer-2091136",
+      "title": "Senior React Full-stack Developer",
+      "company_name": "Lemon.io",
+      "category": "Software Development",
+      "job_type": "full_time",
+      "publication_date": "2026-11-10T14:25:05",
+      "candidate_required_location": "LATAM, Europe, USA, Canada, APAC",
+      "description": "<p>Lemon.io helps companies in the US and Europe hire experienced engineers, from funded startups to teams like Klarna, Retool, and Pinterest. We\u2019ve been doing this since 2015, and mo</p><ul><li>TypeScript &amp; remote work</li></ul>"
+    },
+    {
+      "id": 1,
+      "company_name": "Missing",
+      "description": "<p>No title</p>",
+      "candidate_required_location": "USA"
+    }
+  ]
+}

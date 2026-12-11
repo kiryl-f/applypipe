@@ -15,6 +15,7 @@
     formatAgo,
     formatMatchReason,
     formatWhen,
+    sourceAttribution,
     sourceLabel,
   } from '../lib/searchPresentation';
   import CvMatch from './CvMatch.svelte';
@@ -311,7 +312,11 @@
     </button>
   {/if}
   {#if job.url}
-    <a class="btn btn--primary" href={job.url} target="_blank" rel="noreferrer">Open posting</a>
+    {@const via = sourceAttribution(job.source)}
+    <a class="btn btn--primary" href={job.url} target="_blank" rel={via ? 'noopener' : 'noreferrer'}>Open posting</a>
+    {#if via}
+      <a class="via" href={job.url} target="_blank" rel="noopener">{via}</a>
+    {/if}
   {/if}
 </div>
 
@@ -523,6 +528,14 @@
     color: var(--ink-2);
     font-size: 13px;
     margin-right: auto;
+  }
+
+  .via {
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex: none;
   }
 
   .back {
@@ -785,6 +798,7 @@
       bottom: 0;
       left: 0;
       right: 0;
+      flex-wrap: wrap;
       padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
       border-bottom: 0;
       border-top: 1px solid var(--line);

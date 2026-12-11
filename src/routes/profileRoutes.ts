@@ -1,5 +1,6 @@
 import express, { Router, Request, Response } from 'express';
 import { sessionUserId } from '../middleware/requireAuth';
+import { BoardLookupError, BoardLookupService } from '../services/boardLookupService';
 import { FitService } from '../services/fitService';
 import { ProfileRecord, ProfileService, ProfileValidationError } from '../services/profileService';
 import { QueueService } from '../services/queueService';
@@ -11,6 +12,7 @@ export function createProfileRoutes(
   profileService: ProfileService,
   queueService: QueueService,
   fitService: FitService,
+  boardLookup: BoardLookupService,
   options: { aiAvailable: boolean }
 ): Router {
   const router = Router();
@@ -36,6 +38,22 @@ export function createProfileRoutes(
       res.json({ profile: await present(userId, profile) });
     } catch (err) {
       res.status(500).json({ error: 'Failed to load search settings' });
+    }
+  });
+
+  router.post('/boards/lookup', async (req: Request, res: Response) => {
+    const userId = sessionUserId(req);
+    try {
+      const profile = await profileService.getProfile(userId);
+      const body = (req.body ?? {}) as { query?: unknown };
+      const result = await boardLookup.lookup(userId, body.query, profile.titleTerms);
+      res.json(result);
+    } catch (err) {
+      if (err instanceof BoardLookupError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Failed to look up that company' });
     }
   });
 

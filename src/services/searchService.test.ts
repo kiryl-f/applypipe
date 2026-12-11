@@ -18,6 +18,7 @@ function testConfig(): Config {
     openRouter: { apiKey: '', model: '', fitModel: '', endpoint: '' },
     fitDailyCap: 200,
     adzuna: { appId: '', appKey: '', country: 'us' },
+    linkedin: { enabled: false },
     gemini: { apiKey: '', model: '', dimensions: 768, baseUrl: '' },
     embed: { provider: 'off', model: 'openai/text-embedding-3-small', dailyCap: 1000, sweep: false },
     mcp: { port: 0, token: '', userId: null },
@@ -52,6 +53,7 @@ function balances(summary: SearchSourceSummary): number {
     (summary.droppedTitle ?? 0) +
     (summary.droppedExcluded ?? 0) +
     (summary.droppedLocation ?? 0) +
+    (summary.droppedRegion ?? 0) +
     summary.alreadyHad +
     (summary.dismissed ?? 0) +
     summary.added +
@@ -233,5 +235,87 @@ test('a failed board is that source’s error and the next board still runs', as
     'matching:Cloudflare:2/2',
     'saving:Cloudflare:2/2',
   ]);
+  db.close();
+});
+
+test('remote boards wait out their interval and unchecked ones stay out of the run', async () => {
+  const db = await openDb();
+  const profiles = createProfileService(db);
+  await profiles.saveProfile(1, {
+    titleTerms: ['Marketing'],
+    remoteBoards: { remotive: true, remoteok: false, himalayas: false },
+  });
+  const now = Date.parse('2026-12-10T12:00:00.000Z');
+  await profiles.markSourceChecked(1, 'remotive', new Date(now - 3 * 60 * 60 * 1000).toISOString());
+  let calls = 0;
+  const search = createSearchService(db, testConfig(), {
+    scrapers: [],
+    now: () => now,
+    remoteScrapers: {
+      remotive: {
+        name: 'remotive',
+        company: 'Remotive',
+        scrape: async () => {
+          calls += 1;
+          return [role({ title: 'Marketing Manager', url: 'https://remotive.com/remote-jobs/example', location: 'Remote', source: 'remotive' })];
+        },
+      },
+      remoteok: {
+        name: 'remoteok',
+        company: 'RemoteOK',
+        scrape: async () => {
+          calls += 1;
+          return [];
+        },
+      },
+    },
+  });
+
+  const skipped = await search.runForUser(1);
+  assert.equal(calls, 0);
+  assert.equal(skipped.summaries.some((item) => item.source === 'remotive'), false);
+  assert.equal(skipped.notes.includes('Remotive checked 3 hours ago; next check in 9 hours'), true);
+  assert.equal(skipped.notes.some((note) => /RemoteOK|Himalayas/.test(note)), false);
+
+  await profiles.markSourceChecked(1, 'remotive', new Date(now - 13 * 60 * 60 * 1000).toISOString());
+  const due = await search.runForUser(1);
+  assert.equal(calls, 1);
+  assert.equal(due.summaries.some((item) => item.company === 'Remotive' && item.added === 1), true);
+  assert.equal(await profiles.getSourceCheckedAt(1, 'remotive'), new Date(now).toISOString());
+  db.close();
+});
+
+test('a failed remote board leaves source_checks empty and retries on the next run', async () => {
+  const db = await openDb();
+  const profiles = createProfileService(db);
+  await profiles.saveProfile(1, {
+    titleTerms: ['Marketing'],
+    remoteBoards: { remotive: true, remoteok: false, himalayas: false },
+  });
+  const now = Date.parse('2026-12-10T12:00:00.000Z');
+  let calls = 0;
+  const search = createSearchService(db, testConfig(), {
+    scrapers: [],
+    now: () => now,
+    remoteScrapers: {
+      remotive: {
+        name: 'remotive',
+        company: 'Remotive',
+        scrape: async () => {
+          calls += 1;
+          throw new Error('Remotive API failed with status 503');
+        },
+      },
+    },
+  });
+
+  const failed = await search.runForUser(1);
+  assert.equal(calls, 1);
+  assert.equal(failed.summaries[0]?.errors, 1);
+  assert.equal(await profiles.getSourceCheckedAt(1, 'remotive'), null);
+
+  const retry = await search.runForUser(1);
+  assert.equal(calls, 2);
+  assert.equal(retry.summaries[0]?.errors, 1);
   db.close();
 });

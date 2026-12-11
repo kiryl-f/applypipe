@@ -1,4 +1,5 @@
 import { cleanLocation } from '../scraper/html';
+import { WORLDWIDE_RESTRICTIONS, remoteFromAnywhere } from '../scraper/remoteLocation';
 import { ScrapedJob } from '../scraper/types';
 
 export interface MatchReasons {
@@ -12,12 +13,15 @@ export interface MatchCriteria {
   skills: string[];
   excludeTerms: string[];
   locations: string[];
+  /** Where the user can work from for remote-board roles; empty means no filter. */
+  remoteFrom?: string[];
 }
 
 export type MatchReject =
   | { rule: 'title' }
   | { rule: 'excluded'; detail: string }
-  | { rule: 'location'; detail: string };
+  | { rule: 'location'; detail: string }
+  | { rule: 'region'; detail: string };
 
 export interface MatchResult {
   include: boolean;
@@ -140,6 +144,38 @@ function locationMatches(term: string, field: string): boolean {
   return REMOTE_SYNONYMS.some((synonym) => matchesPrefix(synonym, prepared));
 }
 
+function restrictionDetail(job: ScrapedJob): string {
+  const field = cleanLocation(job.location);
+  if (!field || field === 'Remote') return '';
+  if (field.startsWith('Remote · ')) return field.slice('Remote · '.length);
+  return field;
+}
+
+function remoteFromMatches(terms: string[], job: ScrapedJob): boolean {
+  if (terms.length === 0) return true;
+  const regions = job.remoteRegions?.map((item) => item.trim()).filter(Boolean);
+  const fields =
+    regions && regions.length > 0
+      ? regions
+      : (() => {
+          const detail = restrictionDetail(job);
+          return detail ? [detail] : [];
+        })();
+  if (fields.length === 0) return true;
+  const combined = prepare(fields.join(' '));
+  for (const term of terms) {
+    if (matchesPrefix(term, combined)) return true;
+    for (const field of fields) {
+      if (matchesPrefix(term, prepare(field))) return true;
+    }
+  }
+  return false;
+}
+
+export function titleMatches(title: string, titleTerms: string[]): boolean {
+  return firstPrefix(cleanTerms(titleTerms), title) !== null;
+}
+
 export function matchJob(job: ScrapedJob, criteria: MatchCriteria, now = Date.now()): MatchResult {
   const titleTerms = cleanTerms(criteria.titleTerms);
   const titleTerm = firstPrefix(titleTerms, job.title ?? '');
@@ -156,6 +192,21 @@ export function matchJob(job: ScrapedJob, criteria: MatchCriteria, now = Date.no
     if (field) {
       location = locations.find((term) => locationMatches(term, field)) ?? null;
       if (!location) return rejected(titleTerm, { rule: 'location', detail: field });
+    }
+  }
+
+  const remoteFrom = remoteFromAnywhere(criteria.remoteFrom) ? [] : cleanTerms(criteria.remoteFrom ?? []);
+  const structuredRegions = job.remoteRegions?.map((item) => item.trim()).filter(Boolean) ?? [];
+  if (
+    location &&
+    isRemoteTerm(location) &&
+    remoteFrom.length > 0 &&
+    structuredRegions.length > 0 &&
+    !(structuredRegions.length === 1 && WORLDWIDE_RESTRICTIONS.has(structuredRegions[0].toLowerCase()))
+  ) {
+    if (!remoteFromMatches(remoteFrom, job)) {
+      const detail = restrictionDetail(job) || structuredRegions.join(', ') || 'restricted region';
+      return rejected(titleTerm, { rule: 'region', detail });
     }
   }
 

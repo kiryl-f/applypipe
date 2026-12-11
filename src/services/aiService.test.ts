@@ -18,6 +18,7 @@ function testConfig(): Config {
     },
     fitDailyCap: 200,
     adzuna: { appId: '', appKey: '', country: 'us' },
+    linkedin: { enabled: false },
     gemini: { apiKey: '', model: '', dimensions: 768, baseUrl: '' },
     embed: { provider: 'off', model: 'openai/text-embedding-3-small', dailyCap: 1000, sweep: false },
     mcp: { port: 0, token: '', userId: null },
