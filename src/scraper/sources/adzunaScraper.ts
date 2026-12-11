@@ -1,5 +1,7 @@
 import axios, { AxiosInstance } from 'axios';
 import { cleanLocation, stripHtml } from '../html.js';
+import { isRemotePlace, remoteLocation } from '../remoteLocation.js';
+import { mentionsRemote } from '../remoteText.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
 import { jobSourceHeaders } from '../userAgent.js';
 
@@ -69,7 +71,10 @@ export function createAdzunaScraper(config: AdzunaScraperOptions): JobScraper {
             title_only: title,
             'content-type': 'application/json',
           };
-          if (where) params.where = where;
+          const remote = isRemotePlace(where);
+          // Adzuna has no remote filter and finds nothing at where=remote, so remote searches require the word instead.
+          if (remote) params.what_and = 'remote';
+          else if (where) params.where = where;
 
           const res = await client.get<AdzunaResponse>(endpoint, {
             timeout: timeoutMs,
@@ -91,12 +96,15 @@ export function createAdzunaScraper(config: AdzunaScraperOptions): JobScraper {
             const url = item.redirect_url.trim();
             if (seen.has(url)) continue;
             seen.add(url);
+            const title = item.title.trim();
+            const description = item.description ? stripHtml(item.description) : '';
+            const location = cleanLocation(item.location?.display_name) || (remote ? undefined : cleanLocation(where));
             results.push({
-              title: item.title.trim(),
+              title,
               company: item.company?.display_name?.trim() || 'Unknown',
               url,
-              description: item.description ? stripHtml(item.description) : '',
-              location: cleanLocation(item.location?.display_name) || cleanLocation(where),
+              description,
+              location: remote && mentionsRemote(title, description) ? remoteLocation(location) : location,
               externalId: item.id !== undefined ? String(item.id) : undefined,
               postedAt: item.created,
             });

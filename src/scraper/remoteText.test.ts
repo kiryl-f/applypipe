@@ -17,3 +17,10 @@ test('descriptions: clear remote beats hybrid, plain hybrid and negatives do not
   assert.equal(mentionsRemote('Engineer', 'Die Position ist zu 100 % remote'), true);
   assert.equal(mentionsRemote('Engineer', 'Join our Warsaw office.'), false);
 });
+
+test('part-time remote counts as hybrid', () => {
+  assert.equal(mentionsRemote('Engineer', 'Join our London office; remote Fridays.'), false);
+  assert.equal(mentionsRemote('Engineer', 'Two days remote, three in the office.'), false);
+  assert.equal(mentionsRemote('Engineer', 'Partially remote team in Berlin.'), false);
+  assert.equal(mentionsRemote('Engineer', 'Fully remote; the team meets twice a year. Remote days are every day.'), true);
+});

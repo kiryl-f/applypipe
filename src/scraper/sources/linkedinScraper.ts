@@ -1,14 +1,11 @@
 import axios, { AxiosInstance } from 'axios';
-import { remoteFromAnywhere, remoteLocation } from '../remoteLocation.js';
+import { isRemotePlace, remoteFromAnywhere, remoteLocation } from '../remoteLocation.js';
 import { mentionsRemote, remoteVerdict } from '../remoteText.js';
 import { JobScraper, ScrapedJob, ScrapeOptions } from '../types.js';
+import { createLinkedinFetch, LinkedinFetched, linkedinDetailUrl } from './linkedinFetch.js';
 import { parseLinkedinJobDetailHtml, parseLinkedinSearchHtml } from './linkedinHtml.js';
 
 const SEARCH_URL = 'https://www.linkedin.com/jobs/search';
-const DETAIL_URL = 'https://www.linkedin.com/jobs-guest/jobs/api/jobPosting';
-const USER_AGENT =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const REMOTE_PLACE = /^\s*remote\s*$/i;
 const MAX_TITLES = 4;
 const MAX_LOCATIONS = 2;
 const MAX_REMOTE_REGIONS = 3;
@@ -35,8 +32,6 @@ export interface LinkedinSearch {
   remote: boolean;
 }
 
-type Fetched = { ok: true; html: string } | { ok: false; throttled: boolean; reason: string };
-
 function clean(values: string[], cap: number): string[] {
   return values
     .map((value) => value.trim())
@@ -54,29 +49,13 @@ export function planLinkedinSearches(titleTerms: string[], locations: string[], 
   const searches = new Map<string, LinkedinSearch>();
   for (const title of clean(titleTerms, MAX_TITLES)) {
     for (const place of places.length > 0 ? places : ['Worldwide']) {
-      const planned = REMOTE_PLACE.test(place)
+      const planned = isRemotePlace(place)
         ? regions.map((region) => ({ keywords: `${title} remote`, location: region, remote: true }))
         : [{ keywords: title, location: place, remote: false }];
       for (const search of planned) searches.set(`${search.keywords}|${search.location}`.toLowerCase(), search);
     }
   }
   return [...searches.values()];
-}
-
-function wait(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason ?? new Error('aborted'));
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal!.reason ?? new Error('aborted'));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms + Math.floor(Math.random() * Math.min(ms, 2000)));
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
 }
 
 /** Takes one role per search in turn, so every title gets a share of the description budget. */
@@ -118,43 +97,13 @@ export function createLinkedinScraper(config: LinkedinScraperOptions): JobScrape
 
     async scrape(options: ScrapeOptions = {}): Promise<ScrapedJob[]> {
       const { signal } = options;
-      let requests = 0;
+      const fetchHtml = createLinkedinFetch({ client, delayMs, retryDelayMs, maxAttempts, timeoutMs, signal });
       let failuresInRow = 0;
       let stopped = false;
       let succeeded = 0;
       let lastError: string | null = null;
 
-      // LinkedIn answers a share of logged-out requests with 429 or 999 at random; a pause and retry gets through.
-      async function fetchHtml(url: string, params?: Record<string, string>): Promise<Fetched> {
-        let reason = 'no response';
-        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-          await wait(attempt === 1 ? (requests > 0 ? delayMs : 0) : retryDelayMs * (attempt - 1), signal);
-          requests += 1;
-          try {
-            const res = await client.get<string>(url, {
-              params,
-              signal,
-              timeout: timeoutMs,
-              responseType: 'text',
-              validateStatus: () => true,
-              headers: {
-                Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-                'Accept-Language': 'en-US,en;q=0.9',
-                'User-Agent': USER_AGENT,
-              },
-            });
-            if (res.status >= 200 && res.status < 300) return { ok: true, html: String(res.data ?? '') };
-            reason = `status ${res.status}`;
-            if (res.status !== 429 && res.status !== 999) return { ok: false, throttled: false, reason };
-          } catch (err) {
-            if (signal?.aborted) throw err;
-            reason = err instanceof Error ? err.message : String(err);
-          }
-        }
-        return { ok: false, throttled: true, reason };
-      }
-
-      function record(result: Fetched): result is { ok: true; html: string } {
+      function record(result: LinkedinFetched): result is { ok: true; html: string } {
         if (result.ok) {
           succeeded += 1;
           failuresInRow = 0;
@@ -197,7 +146,7 @@ export function createLinkedinScraper(config: LinkedinScraperOptions): JobScrape
       let described = 0;
       for (const job of wanted) {
         if (stopped || described >= detailLimit) break;
-        const detail = await fetchHtml(`${DETAIL_URL}/${job.externalId}`);
+        const detail = await fetchHtml(linkedinDetailUrl(job.externalId ?? ''));
         if (record(detail)) {
           job.description = parseLinkedinJobDetailHtml(detail.html);
           described += 1;

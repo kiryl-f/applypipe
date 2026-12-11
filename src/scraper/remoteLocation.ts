@@ -2,6 +2,11 @@ export const WORLDWIDE_RESTRICTIONS = new Set(['worldwide', 'anywhere', 'global'
 
 const WORLDWIDE = WORLDWIDE_RESTRICTIONS;
 
+/** A profile location meaning "remote", which job search APIs don't accept as a place. */
+export function isRemotePlace(place: string | null | undefined): boolean {
+  return /^\s*remote\s*$/i.test(place ?? '');
+}
+
 export const REMOTE_FROM_ANYWHERE = 'Anywhere';
 
 /** No limit when "Remote from" is empty or set to Anywhere. "Worldwide" is a place: roles open worldwide. */

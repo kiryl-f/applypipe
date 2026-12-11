@@ -10,6 +10,7 @@ import { createSearchScheduler } from './services/searchSchedule';
 import { createFitService } from './services/fitService';
 import { createFitScheduler } from './services/fitSchedule';
 import { createEmbedSweep } from './embeddings/embedSweep';
+import { createLinkedinDescriptionSweep } from './services/linkedinDescriptionSweep';
 import { createEmbeddingProvider, isLocalProvider } from './embeddings/provider';
 import { createEmbeddingService } from './services/embeddingService';
 import { handleFitCheck } from './services/handleFitCheck';
@@ -51,6 +52,8 @@ const embedSweep = createEmbedSweep({
   profileService,
   embeddingService,
 });
+
+const linkedinDescriptions = createLinkedinDescriptionSweep({ enabled: config.linkedin.enabled, jobs: jobService });
 
 let isRunning = true;
 
@@ -153,6 +156,7 @@ async function pollQueue(): Promise<void> {
       await searchScheduler.enqueueDue();
       await fitScheduler.enqueueDue();
       await embedSweep.run();
+      await linkedinDescriptions.run();
       const item = await queueService.leaseNextJob(WORKER_ID);
       if (!item) {
         await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));

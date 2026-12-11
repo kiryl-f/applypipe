@@ -357,6 +357,7 @@ export interface JobService {
   updateCoverLetter(id: number, userId: number, coverLetter: string): Promise<boolean>;
   updateStatus(id: number, userId: number, status: JobStatus): Promise<boolean>;
   updateDescription(id: number, userId: number, description: string): Promise<boolean>;
+  listMissingDescriptions(source: string, limit: number): Promise<MissingDescription[]>;
   updateNotes(id: number, userId: number, notes: string): Promise<boolean>;
   deleteJob(id: number, userId: number): Promise<boolean>;
 }
@@ -422,6 +423,12 @@ async function rowsByCvMatch(
     }),
     previews,
   };
+}
+
+export interface MissingDescription {
+  id: number;
+  userId: number;
+  externalId: string;
 }
 
 export function createJobService(db: sqlite3.Database): JobService {
@@ -578,6 +585,18 @@ export function createJobService(db: sqlite3.Database): JobService {
         userId,
       ]);
       return result.changes > 0;
+    },
+
+    listMissingDescriptions: async (source: string, limit: number): Promise<MissingDescription[]> => {
+      const rows = await all<{ id: number; user_id: number; external_id: string }>(
+        db,
+        `SELECT id, user_id, external_id FROM jobs
+         WHERE source = ? AND COALESCE(description, '') = '' AND COALESCE(external_id, '') != ''
+           AND user_id IS NOT NULL AND LOWER(COALESCE(status, '')) != 'passed'
+         ORDER BY id DESC LIMIT ?`,
+        [source, limit]
+      );
+      return rows.map((row) => ({ id: row.id, userId: row.user_id, externalId: row.external_id }));
     },
 
     updateNotes: async (id: number, userId: number, notes: string): Promise<boolean> => {
